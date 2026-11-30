@@ -1,0 +1,1 @@
+Borç Takip ekranı ve Açık Borç Listesi PDF çıktısı tedarikçi ve sanayi alışverişi carilerini listelemez. Fiyatı bekleyen beton teslimatları listede görünür.

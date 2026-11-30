@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 140
+APP_VERSION = 141
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -858,8 +858,13 @@ def debt_list_rows(db):
             GROUP BY cari_id
         )
         SELECT b.cari_id,b.unvan,b.toplam_borc,b.toplam_alacak,b.bakiye,p.quantity
-        FROM cari_bakiye b LEFT JOIN pending p ON p.cari_id=b.cari_id
-        WHERE b.bakiye > 0.005 OR p.quantity > 0
+        FROM cari_bakiye b
+        JOIN cari c ON c.id=b.cari_id
+        LEFT JOIN pending p ON p.cari_id=b.cari_id
+        WHERE (b.bakiye > 0.005 OR p.quantity > 0)
+          AND (c.tur='Müşteri' OR (c.tur='Diğer' AND EXISTS (
+              SELECT 1 FROM beton_satis s WHERE s.cari_id=c.id AND s.miktar_m3 > 0
+          )))
         ORDER BY MAX(b.bakiye, 0) DESC,b.unvan COLLATE NOCASE""")
     for cid, name, debt, credit, balance, pending_m3 in rows:
         remaining = balance if balance > 0.005 else 0

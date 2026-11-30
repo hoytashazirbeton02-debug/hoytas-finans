@@ -79,18 +79,30 @@ def verify_pending_debt():
                 VALUES('2026-11-30',?,?,?,?,?)""", values).lastrowid
             h.sync_beton_sale_cari_movement(db, sale)
 
+        supplier_names = ("Sanayi Tedarikçisi", "Eski Sanayi Carisi")
+        for name, kind in zip(supplier_names, ("Tedarikçi", "Diğer")):
+            supplier = db.execute(
+                "INSERT INTO cari(tur,unvan,created_at) VALUES(?,?,'2026-11-30')",
+                (kind, name),
+            ).lastrowid
+            db.execute("""INSERT INTO hareket(tarih,cari_id,tur,kategori,tutar)
+                VALUES('2026-11-30',?,'Borç','Sanayi Alışverişi',1000)""", (supplier,))
+
+        db.execute("UPDATE cari SET tur='Diğer' WHERE id=?", (pending,))
+
     app = SimpleNamespace(borc_tree=SimpleNamespace(), fill_tree=Mock())
     h.HoytasApp.refresh_borc_takip(app)
     shown = {row[0]: row for row in app.fill_tree.call_args.args[1]}
     assert shown[pending][4:] == ("0.00", "30,5 m³ · Fiyat bekliyor")
     assert shown[mixed][4:] == ("1,300.00", "4 m³ · Fiyat bekliyor")
     assert paid not in shown
+    assert not set(supplier_names).intersection(row[1] for row in shown.values())
 
     output = Path(h.ISOLATED_PROFILE_DIR) / "pending-debt.pdf"
     h.HoytasApp.generate_pdf(app, "Açık Borç Listesi", str(output))
     content = "\n".join(page.extract_text() for page in PdfReader(output).pages)
     assert all(value in content for value in (*names[:2], "30,5 m³", "Fiyat bekliyor"))
-    assert names[2] not in content
+    assert all(name not in content for name in (names[2], *supplier_names))
 
     with h.connect() as db:
         for (sale,) in db.execute("SELECT id FROM beton_satis WHERE cari_id=?", (pending,)).fetchall():
