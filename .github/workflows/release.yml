@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [verify-v139]
+    branches: [verify-v140]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'

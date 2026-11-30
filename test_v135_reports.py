@@ -63,5 +63,44 @@ def verify():
         raise AssertionError(f"An empty or unknown report was accepted: {report}")
 
 
+def verify_pending_debt():
+    names = ("Fiyat Bekleyen Cari", "Karma Borçlu Cari", "Tahsil Edilen Cari")
+    with h.connect() as db:
+        pending, mixed, paid = [
+            db.execute("INSERT INTO cari(tur,unvan,created_at) VALUES('Müşteri',?,'2026-11-30')",
+                       (name,)).lastrowid for name in names
+        ]
+        sales = ((pending, 20, 0, 0, "Vadeli"), (pending, 10.5, 0, 0, "Vadeli"),
+                 (mixed, 4, 0, 500, "Vadeli"), (mixed, 8, 100, 800, "Vadeli"),
+                 (paid, 7, 0, 0, "Tahsil Edildi"))
+        for values in sales:
+            sale = db.execute("""INSERT INTO beton_satis
+                (tarih,cari_id,miktar_m3,birim_fiyat,toplam,odeme_durumu)
+                VALUES('2026-11-30',?,?,?,?,?)""", values).lastrowid
+            h.sync_beton_sale_cari_movement(db, sale)
+
+    app = SimpleNamespace(borc_tree=SimpleNamespace(), fill_tree=Mock())
+    h.HoytasApp.refresh_borc_takip(app)
+    shown = {row[0]: row for row in app.fill_tree.call_args.args[1]}
+    assert shown[pending][4:] == ("0.00", "30,5 m³ · Fiyat bekliyor")
+    assert shown[mixed][4:] == ("1,300.00", "4 m³ · Fiyat bekliyor")
+    assert paid not in shown
+
+    output = Path(h.ISOLATED_PROFILE_DIR) / "pending-debt.pdf"
+    h.HoytasApp.generate_pdf(app, "Açık Borç Listesi", str(output))
+    content = "\n".join(page.extract_text() for page in PdfReader(output).pages)
+    assert all(value in content for value in (*names[:2], "30,5 m³", "Fiyat bekliyor"))
+    assert names[2] not in content
+
+    with h.connect() as db:
+        for (sale,) in db.execute("SELECT id FROM beton_satis WHERE cari_id=?", (pending,)).fetchall():
+            db.execute("UPDATE beton_satis SET birim_fiyat=100,toplam=miktar_m3*100 WHERE id=?", (sale,))
+            h.sync_beton_sale_cari_movement(db, sale)
+    h.HoytasApp.refresh_borc_takip(app)
+    shown = {row[0]: row for row in app.fill_tree.call_args.args[1]}
+    assert shown[pending][4:] == ("3,050.00", "Alacak kaydı yok")
+
+
 if __name__ == "__main__":
     verify()
+    verify_pending_debt()
