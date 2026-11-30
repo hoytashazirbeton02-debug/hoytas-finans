@@ -1,0 +1,5 @@
+HOYTAŞ v138
+- Çek silme ve düzenleme ilgili cari hareketiyle birlikte işlenir.
+- Belirsiz eski çek bağlantıları korunur. Beton satışına bağlı çekin finansal alanları satıştan yönetilir.
+- Açık kalan program günlük yedek kontrolünü her saat yineler.
+- Cari Hareketleri sekmesinde çıktı seçeneklerine Döküm Al menüsünden ulaşılır.

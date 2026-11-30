@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 137
+APP_VERSION = 138
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -870,6 +870,54 @@ def format_beton_aciklama(cinsi, miktar, birim_fiyat, pompa_ucreti=0, toplam=Non
     if notlar and str(notlar).strip():
         parts.append(f"Not: {str(notlar).strip()}")
     return " • ".join(parts)
+
+
+def cheque_movement_description(cheque_id, direction, number, bank):
+    return f"{direction} çek #{number or ''} - {bank or ''} [ÇEK:{cheque_id}]"
+
+
+def is_managed_cheque_movement(db, movement_id):
+    row = db.execute(
+        "SELECT aciklama FROM hareket WHERE id=? AND kategori='Çek' AND odeme_yontemi='Çek'",
+        (movement_id,),
+    ).fetchone()
+    return bool(row and (row[0] or "").startswith(("Alınan çek #", "Verilen çek #")))
+
+
+def is_concrete_cheque(notes):
+    return bool(re.fullmatch(r"Beton satış tahsilatı #[0-9]+", notes or ""))
+
+
+def cheque_movement_id(db, cheque_id, cheque):
+    direction, bank, customer, number, amount, notes = cheque
+    if is_concrete_cheque(notes):
+        raise ValueError("Bu çek beton satışına bağlı. Düzeltmeyi Beton Satışları ekranından yapın.")
+    marker = f" [ÇEK:{cheque_id}]"
+    matches = db.execute(
+        "SELECT id FROM hareket WHERE kategori='Çek' AND substr(aciklama, -?)=?",
+        (len(marker), marker),
+    ).fetchall()
+    if not matches and customer is not None:
+        description = f"{direction} çek #{number or ''} - {bank or ''}"
+        kind = "Alacak" if direction == "Alınan" else "Borç"
+        matches = db.execute(
+            """SELECT id FROM hareket WHERE kategori='Çek' AND odeme_yontemi='Çek'
+               AND cari_id=? AND aciklama=? AND tutar=? AND tur=?""",
+            (customer, description, amount, kind),
+        ).fetchall()
+        if matches:
+            duplicates = db.execute(
+                """SELECT COUNT(*) FROM cek WHERE yon=? AND COALESCE(banka,'')=?
+                   AND cari_id=? AND COALESCE(cek_no,'')=? AND tutar=?""",
+                (direction, bank or "", customer, number or "", amount),
+            ).fetchone()[0]
+            if duplicates != 1:
+                raise ValueError("Eski çekin cari bağlantısı belirsiz. Çek ve cari dökümünü karşılaştırın.")
+        else:
+            raise ValueError("Çekin cari hareketi bulunamadı. Çek ve cari dökümünü karşılaştırın.")
+    if len(matches) > 1:
+        raise ValueError("Çeke birden fazla cari hareketi bağlı. Çek ve cari dökümünü karşılaştırın.")
+    return matches[0][0] if matches else None
 
 
 def sync_beton_sale_cari_movement(db, sale_id):
@@ -2518,7 +2566,7 @@ class HoytasApp(tk.Tk):
                 edit_movement.pack(side="left") if mt.selection() else edit_movement.pack_forget())
         ttk.Button(movement_actions, text="Tahsilat Al",
                    command=lambda: refresh_card(self.cari_tahsilat, 0)).pack(side="left", padx=6)
-        movement_output = self._action_menu(movement_actions, "Çıktı Al", [
+        movement_output = self._action_menu(movement_actions, "Döküm Al", [
             ("Cari Hareketleri PDF", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
             ("Cari Hesap Ekstresi PDF", lambda: self.choose_cari_statement_pdf(cari_id)),
             ("Cari Hesap Ekstresi Excel", lambda: self.export_single_cari_excel(cari_id, unvan, preview=True)),
@@ -4437,8 +4485,46 @@ class HoytasApp(tk.Tk):
             with connect() as c:
                 if table in ("fatura", "beton_satis", "hareket"):
                     c.execute("BEGIN IMMEDIATE")
+                    if table == "hareket" and is_managed_cheque_movement(c, rid):
+                        raise ValueError("Bu hareketi Çek İşlemleri ekranından düzenleyin.")
                     if record_is_posted(c, table, rid):
                         raise ValueError("Kayıt bu sırada faturaya bağlandı. Ekranı yenileyin.")
+                if table == "cek":
+                    c.execute("BEGIN IMMEDIATE")
+                    old_cheque = c.execute(
+                        "SELECT yon,banka,cari_id,cek_no,tutar,notlar FROM cek WHERE id=?", (rid,)
+                    ).fetchone()
+                    if old_cheque is None:
+                        raise ValueError("Çek bulunamadı. Ekranı yenileyin.")
+                    if tuple(row) != c.execute(
+                        "SELECT " + ",".join(cols) + " FROM cek WHERE id=?", (rid,)
+                    ).fetchone():
+                        raise ValueError("Çek değişti. Ekranı yenileyip tekrar deneyin.")
+                    if data["tutar"] <= 0:
+                        raise ValueError("Çek tutarı sıfırdan büyük olmalıdır.")
+                    if is_concrete_cheque(old_cheque[-1]):
+                        protected_fields = ("yon", "cari_id", "tutar", "notlar")
+                        if any(data[key] != row[cols.index(key)] for key in protected_fields):
+                            raise ValueError("Bağlı çekin cari, yön ve tutar değişikliğini Beton Satışları ekranından yapın.")
+                        movement_id = None
+                    else:
+                        movement_id = cheque_movement_id(c, rid, old_cheque)
+                    if data["cari_id"] is not None and not is_concrete_cheque(old_cheque[-1]):
+                        kind = "Alacak" if data["yon"] == "Alınan" else "Borç"
+                        description = cheque_movement_description(rid, data["yon"], data["cek_no"], data["banka"])
+                        values = (data["cari_id"], kind, description, data["tutar"])
+                        if movement_id is None:
+                            c.insert_shared(
+                                """INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi)
+                                   VALUES(?,?,?,'Çek',?,?,'Çek')""", (date.today().isoformat(), *values)
+                            )
+                        else:
+                            c.execute(
+                                "UPDATE hareket SET cari_id=?,tur=?,aciklama=?,tutar=? WHERE id=?",
+                                (*values, movement_id),
+                            )
+                    elif movement_id is not None:
+                        c.execute("DELETE FROM hareket WHERE id=?", (movement_id,))
                 if table=="stok_hareket":
                     old=c.execute("SELECT stok_id,yon,miktar FROM stok_hareket WHERE id=?",(rid,)).fetchone()
                     # Once the old movement is reversed, apply the edited movement to the new stock balance.
@@ -5202,12 +5288,12 @@ class HoytasApp(tk.Tk):
             banka_kodu,banka=(d["banka"].split(" - ",1)+[""])[:2] if " - " in d["banka"] else ("",d["banka"])
         except ValueError:return messagebox.showerror("Hatalı bilgi","Vade GG.AA.YYYY biçiminde ve tutar sıfırdan büyük olmalıdır.")
         with connect() as c:
-            c.insert_shared("INSERT INTO cek(yon,banka,banka_kodu,cari_id,cek_no,kesideci_lehtar,vade,tutar,durum,notlar) VALUES(?,?,?,?,?,?,?,?,?,?)",(d["yon"],banka,banka_kodu,cari_id,d["cek_no"],d["taraf"],d["vade"],tutar,d["durum"],d["notlar"]))
+            cheque = c.insert_shared("INSERT INTO cek(yon,banka,banka_kodu,cari_id,cek_no,kesideci_lehtar,vade,tutar,durum,notlar) VALUES(?,?,?,?,?,?,?,?,?,?)",(d["yon"],banka,banka_kodu,cari_id,d["cek_no"],d["taraf"],d["vade"],tutar,d["durum"],d["notlar"]))
             if cari_id:
                 # Alınan çek müşteri alacağını tahsilat gibi azaltır; verilen çek
                 # ise cari borcu/alacak yönünde ters etki oluşturur.
                 move_type = "Alacak" if d["yon"] == "Alınan" else "Borç"
-                c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",(datetime.now().strftime("%Y-%m-%d"),cari_id,move_type,"Çek",f"{d['yon']} çek #{d['cek_no']} - {banka}",tutar,"Çek"))
+                c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",(datetime.now().strftime("%Y-%m-%d"),cari_id,move_type,"Çek",cheque_movement_description(cheque.lastrowid, d["yon"], d["cek_no"], banka),tutar,"Çek"))
         self._refresh_selected_module()
 
     def add_stok(self):
@@ -5402,6 +5488,8 @@ class HoytasApp(tk.Tk):
         with connect() as c:
             if table in ("fatura", "beton_satis", "hareket"):
                 c.execute("BEGIN IMMEDIATE")
+                if table == "hareket" and is_managed_cheque_movement(c, row_id):
+                    return messagebox.showinfo("Bağlı çek hareketi", "Bu hareketi Çek İşlemleri ekranından yönetin.", parent=self)
                 if record_is_posted(c, table, row_id):
                     return messagebox.showinfo("Bağlı fatura kaydı", "Kayıt bu sırada faturaya bağlandı.", parent=self)
             if table == "stok_hareket":
@@ -5416,8 +5504,18 @@ class HoytasApp(tk.Tk):
                 c.execute("DELETE FROM banka_hareket WHERE aciklama=?",(sale_ref,))
                 c.execute("DELETE FROM cek WHERE notlar=?",(sale_ref,))
             if table == "cek":
-                check_no=self._selected_check_number(tree)
-                if check_no: c.execute("DELETE FROM hareket WHERE kategori='Çek' AND aciklama LIKE ?",(f"%çek #{check_no}%",))
+                c.execute("BEGIN IMMEDIATE")
+                cheque = c.execute(
+                    "SELECT yon,banka,cari_id,cek_no,tutar,notlar FROM cek WHERE id=?", (row_id,)
+                ).fetchone()
+                if cheque is None:
+                    return
+                try:
+                    movement_id = cheque_movement_id(c, row_id, cheque)
+                except ValueError as error:
+                    return messagebox.showerror("Çek silinemedi", str(error), parent=self)
+                if movement_id is not None:
+                    c.execute("DELETE FROM hareket WHERE id=?", (movement_id,))
             if table == "gelen_fatura":
                 ref=f"Gelen fatura #{row_id} ödeme - %"
                 c.execute("DELETE FROM hareket WHERE aciklama LIKE ?",(ref,))
@@ -5428,10 +5526,6 @@ class HoytasApp(tk.Tk):
                 c.rollback()
                 return messagebox.showerror("Kayıt silinemedi", "Bu kayıt başka işlemlere bağlı. Veri kaybını önlemek için silme durduruldu.", parent=self)
         self._refresh_selected_module()
-
-    def _selected_check_number(self, tree):
-        sel=tree.selection()
-        return tree.item(sel[0],"values")[3] if sel else ""
 
     def _apply_tree_search(self, tree):
         rows = getattr(tree, "_all_rows", [])
@@ -6254,6 +6348,7 @@ class HoytasApp(tk.Tk):
             except queue.Empty:
                 self.after(250, poll)
                 return
+            self.after(60 * 60 * 1000, self.automatic_backup)
             if error:
                 messagebox.showwarning("Otomatik yedekleme", "Otomatik yedek alınamadı. Lütfen Şimdi Yedekle seçeneğini kullanın.\n\n" + error, parent=self)
         threading.Thread(target=worker, daemon=True).start()
