@@ -848,6 +848,27 @@ def format_m3(value):
     return f"{number:,.3f}".rstrip("0").rstrip(".")
 
 
+def debt_list_rows(db):
+    rows = db.execute("""WITH pending AS (
+            SELECT cari_id, SUM(miktar_m3) AS quantity
+            FROM beton_satis
+            WHERE cari_id IS NOT NULL AND miktar_m3 > 0
+              AND COALESCE(birim_fiyat, 0) = 0
+              AND TRIM(COALESCE(odeme_durumu, '')) <> 'Tahsil Edildi'
+            GROUP BY cari_id
+        )
+        SELECT b.cari_id,b.unvan,b.toplam_borc,b.toplam_alacak,b.bakiye,p.quantity
+        FROM cari_bakiye b LEFT JOIN pending p ON p.cari_id=b.cari_id
+        WHERE b.bakiye > 0.005 OR p.quantity > 0
+        ORDER BY MAX(b.bakiye, 0) DESC,b.unvan COLLATE NOCASE""")
+    for cid, name, debt, credit, balance, pending_m3 in rows:
+        remaining = balance if balance > 0.005 else 0
+        status = "Alacak kaydı var" if credit > 0.005 else "Alacak kaydı yok"
+        if pending_m3:
+            status = f"{format_m3(pending_m3)} m³ · Fiyat bekliyor"
+        yield cid, name, debt, credit, remaining, status
+
+
 def format_beton_aciklama(cinsi, miktar, birim_fiyat, pompa_ucreti=0, toplam=None,
                           santiye="", notlar="", odeme_durumu="", mikser_nakliye_ucreti=0):
     """Beton satışını her ekranda aynı, eksiksiz ve okunaklı dille açıkla."""
@@ -3344,11 +3365,12 @@ class HoytasApp(tk.Tk):
         self.borc_tree = self._tree(self.borc_takip_tab,
             ("id", "unvan", "borc", "odenen", "kalan", "durum"),
             ("ID", "Cari Ünvanı", "Toplam Borç (TL)", "Toplam Alacak (TL)", "Kalan Borç (TL)", "Durum"),
-            (50, 270, 130, 115, 135, 125), show_id=False, search_label="Cari ara:", print_button=False)
+            (50, 250, 130, 115, 135, 185), show_id=False, search_label="Cari ara:", print_button=False)
         self.borc_tree.bind("<Double-1>", self._open_debt_row)
         self.borc_tree.bind("<Return>", lambda _event: self._open_selected_debt_cari())
         self.borc_tree.tag_configure("debt_unpaid", foreground="#9B1C1C")
         self.borc_tree.tag_configure("debt_partial", foreground="#8A4B08")
+        self.borc_tree.tag_configure("debt_pending_price", foreground="#315C80")
         summary = ttk.Frame(self.borc_takip_tab); summary.pack(fill="x", pady=8)
         self.borc_total_label = ttk.Label(summary, text="Toplam kalan borç: 0,00 TL",
                                           font=("Segoe UI", 12, "bold"), foreground="#9B1C1C")
@@ -3380,23 +3402,18 @@ class HoytasApp(tk.Tk):
         except (OSError, ValueError, RuntimeError, ImportError) as error:
             messagebox.showerror("Borç Takip Raporu", str(error), parent=self)
 
-    def _debt_rows(self):
-        with connect() as c:
-            return c.execute("""SELECT cari_id,unvan,toplam_borc,toplam_alacak,bakiye
-                FROM cari_bakiye WHERE bakiye > 0.005
-                ORDER BY bakiye DESC,unvan COLLATE NOCASE""").fetchall()
-
     def refresh_borc_takip(self):
         if not hasattr(self, "borc_tree"):
             return
-        rows = self._debt_rows()
         visible = []
         tags = {}
-        for cid, name, debt, credit, remaining in rows:
-            partial = safe_float(credit or 0) > 0.005
-            status = "Alacak kaydı var" if partial else "Alacak kaydı yok"
-            tags[str(cid)] = "debt_partial" if partial else "debt_unpaid"
-            visible.append((cid, name, f"{debt:,.2f}", f"{credit:,.2f}", f"{remaining:,.2f}", status))
+        with connect() as db:
+            for cid, name, debt, credit, remaining, status in debt_list_rows(db):
+                if remaining <= 0.005:
+                    tags[str(cid)] = "debt_pending_price"
+                else:
+                    tags[str(cid)] = "debt_partial" if credit > 0.005 else "debt_unpaid"
+                visible.append((cid, name, f"{debt:,.2f}", f"{credit:,.2f}", f"{remaining:,.2f}", status))
         self.borc_tree._row_tags = tags
         self.fill_tree(self.borc_tree, visible)
 
@@ -5941,12 +5958,9 @@ class HoytasApp(tk.Tk):
                 rows.append(["","","","TOPLAM","",invoice_money(debit),invoice_money(credit),invoice_money(balance)])
             elif report_type=="Açık Borç Listesi":
                 rows=[["Cari Ünvanı", "Toplam Borç (TL)", "Toplam Alacak (TL)", "Kalan Borç (TL)", "Durum"]]
-                debt_rows=c.execute("""SELECT unvan,toplam_borc,toplam_alacak,bakiye
-                    FROM cari_bakiye WHERE bakiye > 0.005
-                    ORDER BY bakiye DESC,unvan COLLATE NOCASE""").fetchall()
+                debt_rows = list(debt_list_rows(c))
                 total_debt=total_credit=total_remaining=0.0
-                for name, debt, credit, remaining in debt_rows:
-                    status="Alacak kaydı var" if credit > 0.005 else "Alacak kaydı yok"
+                for _, name, debt, credit, remaining, status in debt_rows:
                     rows.append([Paragraph(escape(name),normal),f"{debt:,.2f}",f"{credit:,.2f}",f"{remaining:,.2f}",status])
                     total_debt += safe_float(debt or 0); total_credit += safe_float(credit or 0); total_remaining += safe_float(remaining or 0)
                 rows.append(["TOPLAM",f"{total_debt:,.2f}",f"{total_credit:,.2f}",f"{total_remaining:,.2f}",f"{len(debt_rows)} cari"])
@@ -6133,7 +6147,7 @@ class HoytasApp(tk.Tk):
             "Fatura Taslağı PDF": [0.45, 2.20, 0.85, 1.20, 0.80, 1.35],
             "Gelen Alış Faturaları": [0.85, 0.85, 1.45, 1.05, 1.55, 1.00, 1.00, 1.00, 0.95],
             "Kasa ve Banka Raporu": [0.85, 1.00, 1.15, 1.05, 2.10, 1.00, 1.00],
-            "Açık Borç Listesi": [2.20, 1.05, 1.05, 1.15, 1.20],
+            "Açık Borç Listesi": [2.00, 1.05, 1.05, 1.15, 1.60],
         }.get(report_type)
         col_count = max(1, max(len(r) for r in wrapped_rows))
         if not width_ratios or len(width_ratios) != col_count:
