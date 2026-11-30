@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 138
+APP_VERSION = 139
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1818,7 +1818,11 @@ class HoytasApp(tk.Tk):
         ttk.Label(frame, text=f"Kanal: {source}   |   Kurulu sürüm: v{APP_VERSION}").pack(anchor="w", pady=(0, 8))
         if ISOLATED_PROFILE_DIR:
             ttk.Label(frame, text=LIVE_UPDATE_MANIFEST_URL, wraplength=540).pack(anchor="w", pady=(0, 8))
-            ttk.Button(frame, text="Güncellemeleri Denetle", command=self.check_for_updates).pack(anchor="w")
+            def check_updates():
+                win.destroy()
+                self.check_for_updates()
+
+            ttk.Button(frame, text="Güncellemeleri Denetle", command=check_updates).pack(anchor="w")
             return
         url_var = tk.StringVar(value=current_url)
         entry = ttk.Entry(frame, textvariable=url_var, width=82)
@@ -2128,15 +2132,43 @@ class HoytasApp(tk.Tk):
                 _restore_desktop_shortcut_after_update(destination)
         except Exception as exc:
             self._log_update_error(exc)
-        messagebox.showinfo(
-            "HOYTAŞ sürümü hazır",
-            f"v{version} zaten kurulu. Mevcut dosyalar korunarak aktif sürüm bağlantısı yenilendi.\n"
-            "Programı kapatıp masaüstü kısayolundan tekrar açın.",
-            parent=self
-        )
+        self._update_restart_pending = True
+        self.after_idle(self._restart_after_update, destination, version)
+
+    def _restart_after_update(self, destination, version):
+        # A modal form must finish and commit before its window can be closed.
+        if self.grab_current() is not None:
+            self.after(250, self._restart_after_update, destination, version)
+            return
+        try:
+            python = sys.executable
+            creationflags = 0
+            if os.name == "nt":
+                windowless = os.path.join(os.path.dirname(python), "pythonw.exe")
+                if os.path.isfile(windowless):
+                    python = windowless
+                else:
+                    creationflags = subprocess.CREATE_NO_WINDOW
+            subprocess.Popen(
+                [python, os.path.join(destination, "hoytas.py")],
+                cwd=destination, close_fds=True, creationflags=creationflags,
+            )
+        except OSError as error:
+            self._update_restart_pending = False
+            self._log_update_error(error)
+            messagebox.showwarning(
+                "Yeni sürüm kuruldu",
+                f"v{version} kuruldu ancak otomatik açılış başarısız oldu.\n"
+                "Programı kapatıp HOYTAŞ kısayolundan yeniden açabilirsiniz.",
+                parent=self,
+            )
+            return
+        self.destroy()
 
     def install_update_package(self, package=None, source="manual"):
         """ZIP güncellemesini ayrı sürüm klasörüne güvenli biçimde kur; mevcut sürüme dokunma."""
+        if getattr(self, "_update_restart_pending", False):
+            return
         if not package:
             package = filedialog.askopenfilename(
                 parent=self, title="HOYTAŞ güncelleme ZIP dosyasını seçin",
@@ -2229,32 +2261,14 @@ class HoytasApp(tk.Tk):
                             raise RuntimeError("Paketin uygulama dosyasındaki sürüm numarası uyuşmuyor.")
                     source_db = sqlite3.connect(DB_PATH, timeout=30)
                     try:
-                        backup_path = _verified_sqlite_backup(source_db, f"guncelleme_oncesi_v{version}")
+                        _verified_sqlite_backup(source_db, f"guncelleme_oncesi_v{version}")
                     finally:
                         source_db.close()
                     os.rename(source_dir, destination)
                 finally:
                     shutil.rmtree(temp_dir, ignore_errors=True)
 
-            pointer = os.path.join(USER_DATA_DIR, "aktif_program_yolu.txt")
-            # Windows Script Host VBS okuyucusu UTF-16LE bekliyor.
-            pointer_tmp = pointer + ".tmp"
-            with open(pointer_tmp, "w", encoding="utf-16") as f:
-                f.write(destination)
-            os.replace(pointer_tmp, pointer)
-            shortcut_note = "Masaüstü kısayolu güncel sürüme bağlandı."
-            try:
-                if not ISOLATED_PROFILE_DIR:
-                    _restore_desktop_shortcut_after_update(destination)
-            except Exception as shortcut_exc:
-                shortcut_note = f"Masaüstü kısayolu otomatik oluşturulamadı: {shortcut_exc}"
-                self._log_update_error(shortcut_exc)
-            messagebox.showinfo(
-                "HOYTAŞ güncellemesi hazır",
-                f"v{version} ayrı klasöre kuruldu.\n\nVeritabanı yedeği alındı:\n{backup_path}\n\n"
-                f"{shortcut_note}\nYeni sürümü açmak için programı kapatıp masaüstündeki HOYTAŞ kısayoluna çift tıklayın.\n"
-                "Eski sürüm ve kayıtlar silinmedi.", parent=self
-            )
+            self._activate_installed_version(destination, version)
         except Exception as exc:
             messagebox.showerror("Güncelleme yapılamadı", str(exc), parent=self)
 

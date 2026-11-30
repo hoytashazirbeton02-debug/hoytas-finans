@@ -1,0 +1,4 @@
+HOYTAŞ v139
+- Güncelleme kurulduğunda HOYTAŞ yeni sürümle otomatik açılır.
+- Açık işlem formu tamamlanana kadar yeniden başlatma bekler.
+- Yeni sürüm aynı kullanıcı profiliyle normal giriş ekranını açar.
