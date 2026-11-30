@@ -1,0 +1,1 @@
+Ortak kullanım güncelleme paketi düzeltildi. Borç Takip listesindeki cari türü filtresi bu sürümde yer alır.
