@@ -147,3 +147,56 @@ jobs:
             exit 0
           fi
           gh release create "$VERSION" "dist/HOYTAS_${VERSION}.zip" dist/SHA256SUMS.txt --title "HOYTAS $VERSION" --generate-notes --latest --target "${GITHUB_SHA}"
+
+      - name: Update the shared-use release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=v91-hibrit-entegrasyon
+          endpoint="repos/$GITHUB_REPOSITORY/contents/canli-manifest.json"
+          version="${VERSION#v}"
+          current="$(gh api "$endpoint?ref=$branch")"
+          current_version="$(jq -r '.content | @base64d | fromjson | .version' <<< "$current")"
+          if (( current_version >= version )); then
+            echo "Shared-use channel already serves v$current_version"
+            exit 0
+          fi
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)"
+          url="https://github.com/$GITHUB_REPOSITORY/archive/$commit.zip"
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          curl --fail --silent --show-error --location --retry 3 "$url" -o "$archive"
+          python - "$archive" "$version" <<'PY'
+          import ast, json, re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as package:
+              assert package.testzip() is None
+              names = package.namelist()
+              (main,) = [name for name in names if name.endswith("/hoytas.py")]
+              root = main.rsplit("/", 1)[0] + "/"
+              source = package.read(main).decode("utf-8")
+              version = int(sys.argv[2])
+              assert re.search(rf"^APP_VERSION = {version}$", source, re.M)
+              assert json.loads(package.read(root + "CANLI_GUNCELLEME.json")) == {
+                  "channel": "hoytas-canli", "version": version
+              }
+              required = next(
+                  ast.literal_eval(node.value) for node in ast.parse(source).body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "LIVE_UPDATE_FILES"
+                          for target in node.targets)
+              )
+              assert all(root + name in names for name in required | {"Baslat.vbs"})
+              assert root + f"DEGISIKLIKLER_v{version}.txt" in names
+              assert not any(name.lower().endswith((".db", ".sqlite", ".sqlite3"))
+                             for name in names)
+          PY
+          digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          manifest="$(jq -n --argjson version "$version" --arg url "$url" --arg digest "$digest" \
+            '{channel:"hoytas-canli",version:$version,package_url:$url,sha256:$digest}')"
+          gh api --method PUT "$endpoint" -f branch="$branch" \
+            -f sha="$(jq -r .sha <<< "$current")" \
+            -f message="Publish $VERSION to HOYTAS shared-use channel" \
+            -f content="$(printf '%s\n' "$manifest" | base64 -w 0)" --jq .commit.sha
