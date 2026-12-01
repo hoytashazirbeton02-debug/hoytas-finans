@@ -1,0 +1,1 @@
+Çarşı-Pazar ve Sanayi alışverişleri tedarikçi başına tek satırda özetlenir. Malzeme açıklamaları tekrarlanmaz. Toplam borç, ödenen ve kalan borç birlikte görünür.
