@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 144
+APP_VERSION = 145
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -69,6 +69,15 @@ if sys.stderr is None:
         sys.stdout = _startup_log
     except OSError:
         pass
+
+
+def live_update_manifest_request():
+    """Request fresh metadata from the fixed shared-use channel."""
+    query = urllib.parse.urlencode({"check": time.time_ns()})
+    return urllib.request.Request(
+        f"{LIVE_UPDATE_MANIFEST_URL}?{query}",
+        headers={"User-Agent": "HOYTAS-Updater/1.0", "Cache-Control": "no-cache"},
+    )
 
 
 def normalize_dropbox_download_url(url):
@@ -1930,7 +1939,8 @@ class HoytasApp(tk.Tk):
                 else:
                     results.put(None)
                     return
-                req = urllib.request.Request(url, headers={"User-Agent": "HOYTAS-Updater/1.0"})
+                req = (live_update_manifest_request() if ISOLATED_PROFILE_DIR else
+                       urllib.request.Request(url, headers={"User-Agent": "HOYTAS-Updater/1.0"}))
                 with urllib.request.urlopen(req, timeout=10) as response:
                     raw = response.read(2 * 1024 * 1024 + 1)
                 if len(raw) > 2 * 1024 * 1024:
@@ -2069,7 +2079,8 @@ class HoytasApp(tk.Tk):
         parsed = urllib.parse.urlparse(manifest_url)
         if parsed.scheme != "https" or not parsed.netloc:
             raise RuntimeError("Güncelleme manifest adresi HTTPS olmalıdır.")
-        request = urllib.request.Request(manifest_url, headers={"User-Agent": "HOYTAS-Updater/1.0", "Cache-Control": "no-cache"})
+        request = (live_update_manifest_request() if manifest_url == LIVE_UPDATE_MANIFEST_URL else
+                   urllib.request.Request(manifest_url, headers={"User-Agent": "HOYTAS-Updater/1.0", "Cache-Control": "no-cache"}))
         with urllib.request.urlopen(request, timeout=20) as response:
             manifest_bytes = response.read(256 * 1024 + 1)
         if len(manifest_bytes) > 256 * 1024:
