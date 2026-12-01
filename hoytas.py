@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 143
+APP_VERSION = 144
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -2565,7 +2565,24 @@ class HoytasApp(tk.Tk):
         with connect() as c:
             open_invoice, unbilled_count, unbilled_amount = customer_invoice_totals(c, cari_id)
             totals=c.execute("SELECT toplam_borc,toplam_alacak FROM cari_bakiye WHERE cari_id=?",(cari_id,)).fetchone() or (0,0)
-            moves=c.execute("SELECT h.id,h.tarih,h.tur,h.kategori,COALESCE(h.aciklama,''),COALESCE(h.odeme_yontemi,''),h.tutar FROM hareket h WHERE h.cari_id=? ORDER BY h.tarih ASC,h.id ASC",(cari_id,)).fetchall()
+            moves = c.execute("""
+                SELECT h.id, h.tarih, h.tur, h.kategori, COALESCE(h.aciklama, ''),
+                       COALESCE(h.odeme_yontemi, ''), h.tutar
+                FROM hareket h
+                WHERE h.cari_id = ?
+                  AND NOT (
+                      h.tur = 'Gelir' AND h.kategori = 'Tahsilat'
+                      AND COALESCE(h.odeme_yontemi, '') = 'Çek'
+                      AND EXISTS (
+                          SELECT 1 FROM hareket a
+                          WHERE a.cari_id = h.cari_id AND a.tarih = h.tarih
+                            AND a.tur = 'Alacak' AND a.kategori = h.kategori
+                            AND a.odeme_yontemi = h.odeme_yontemi AND a.tutar = h.tutar
+                            AND a.aciklama IS h.aciklama
+                      )
+                  )
+                ORDER BY h.tarih ASC, h.id ASC
+            """, (cari_id,)).fetchall()
             sales=c.execute("SELECT b.id,b.tarih,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.odeme_durumu,''),COALESCE(b.aciklama,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti,f.belge_no FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id LEFT JOIN fatura f ON f.id=b.fatura_id WHERE b.cari_id=? ORDER BY b.tarih ASC,b.id ASC",(cari_id,)).fetchall()
             checks=c.execute("SELECT id,yon,COALESCE(banka,''),COALESCE(cek_no,''),vade,tutar,durum FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC",(cari_id,)).fetchall()
         balance=totals[0]-totals[1]
