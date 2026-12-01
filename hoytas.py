@@ -3449,7 +3449,7 @@ class HoytasApp(tk.Tk):
             foreground="#53645A").pack(anchor="w",pady=(8,6))
         self.alisveris_tree=self._tree(self.alisveris_cari_tab,
             ("id","tarih","cari","tur","kategori","aciklama","borc","alacak","bakiye"),
-            ("ID","Tarih","Tedarikçi Cari","İşlem","Tür","Açıklama","Borç TL","Ödeme TL","Kalan TL"),
+            ("ID","Tarih","Tedarikçi Cari","İşlem","Tür","Açıklama","Borç TL","Ödeme TL","İşlem Sonrası Bakiye"),
             (45,100,190,90,155,250,105,105,110))
         row=ttk.Frame(self.alisveris_cari_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Çarşı-Pazar Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Çarşı-Pazar Alışverişi")).pack(side="left")
@@ -3473,7 +3473,7 @@ class HoytasApp(tk.Tk):
 
     def _supplier_choices(self):
         with connect() as c:
-            rows=c.execute("SELECT id,unvan FROM cari WHERE tur='Tedarikçi' ORDER BY unvan COLLATE NOCASE").fetchall()
+            rows=c.execute("SELECT id,unvan FROM cari WHERE tur='Tedarikçi' AND arsivli=0 ORDER BY unvan COLLATE NOCASE").fetchall()
         return [f"{r[0]} - {r[1]}" for r in rows]
 
     def add_supplier_purchase(self, category):
@@ -3481,16 +3481,18 @@ class HoytasApp(tk.Tk):
         if not choices:return messagebox.showinfo("Tedarikçi gerekli","Önce Yeni Tedarikçi Cari düğmesiyle tedarikçi oluşturun.",parent=self)
         d=self.prompt(category,[("tarih","Alışveriş tarihi (GG.AA.YYYY)","entry",None),
             ("cari","Tedarikçi cari","combo_search",choices),("aciklama","Mal / hizmet açıklaması","entry",None),
-            ("tutar","Toplam tutar (TL)","entry",None)])
+            ("tutar","Toplam tutar (TL)","entry",None)], initial={"cari": ""})
         if not d:return
         try:
             tarih=d["tarih"] or datetime.now().strftime("%Y-%m-%d"); datetime.strptime(tarih,"%Y-%m-%d")
+            if d["cari"] not in choices:
+                raise ValueError("Listeden tedarikçi seçin.")
             cari_id=int(d["cari"].split(" - ",1)[0]); tutar=parse_amount(d["tutar"])
             if tutar<=0:raise ValueError()
         except Exception:return messagebox.showerror("Hatalı bilgi","Tarih, tedarikçi ve tutarı kontrol edin.",parent=self)
         acik=(d["aciklama"] or category).strip()
         with connect() as c:
-            if not c.execute("SELECT 1 FROM cari WHERE id=?",(cari_id,)).fetchone():
+            if not c.execute("SELECT 1 FROM cari WHERE id=? AND tur='Tedarikçi' AND arsivli=0",(cari_id,)).fetchone():
                 return messagebox.showerror("Cari bulunamadı","Seçilen tedarikçi bulunamadı.",parent=self)
             c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
                 (tarih,cari_id,"Borç",category,acik,tutar,"Vadeli"))
@@ -3503,20 +3505,24 @@ class HoytasApp(tk.Tk):
         d=self.prompt("Tedarikçi Ödemesi",[("tarih","Ödeme tarihi (GG.AA.YYYY)","entry",None),
             ("cari","Tedarikçi cari","combo_search",choices),("tutar","Ödeme tutarı (TL)","entry",None),
             ("yontem","Ödeme yöntemi","combo",["Nakit","Banka Havalesi / EFT","Kredi Kartı"]),
-            ("banka","Banka adı (banka ise)","entry",None),("aciklama","Açıklama","entry",None)])
+            ("banka","Banka adı (banka ise)","entry",None),("aciklama","Açıklama","entry",None)], initial={"cari": ""})
         if not d:return
         try:
             tarih=d["tarih"] or datetime.now().strftime("%Y-%m-%d"); datetime.strptime(tarih,"%Y-%m-%d")
+            if d["cari"] not in choices:
+                raise ValueError("Listeden tedarikçi seçin.")
             cari_id=int(d["cari"].split(" - ",1)[0]); tutar=parse_amount(d["tutar"])
             if tutar<=0:raise ValueError()
         except Exception:return messagebox.showerror("Hatalı bilgi","Tarih, cari ve ödeme tutarını kontrol edin.",parent=self)
         with connect() as c:
-            bal=c.execute("SELECT bakiye FROM cari_bakiye WHERE cari_id=?",(cari_id,)).fetchone()
+            bal=c.execute("""SELECT b.bakiye, b.unvan FROM cari_bakiye b
+                JOIN cari c ON c.id=b.cari_id
+                WHERE c.id=? AND c.tur='Tedarikçi' AND c.arsivli=0""",(cari_id,)).fetchone()
             if not bal or safe_float(bal[0])<=0.005:
                 return messagebox.showwarning("Açık borç yok","Bu tedarikçinin ödenecek açık borcu bulunmuyor.",parent=self)
             if tutar>safe_float(bal[0])+0.005:
                 return messagebox.showwarning("Tutar fazla",f"Ödeme kalan borcu aşamaz. Kalan borç: {safe_float(bal[0]):,.2f} TL",parent=self)
-            name=c.execute("SELECT unvan FROM cari WHERE id=?",(cari_id,)).fetchone()[0]
+            name=bal[1]
             acik=(d["aciklama"] or f"{name} tedarikçi ödemesi").strip()
             c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
                 (tarih,cari_id,"Alacak","Tedarikçi Ödemesi",acik,tutar,d["yontem"]))
@@ -3536,9 +3542,16 @@ class HoytasApp(tk.Tk):
         with connect() as c:
             rows=c.execute("""SELECT h.id,h.tarih,COALESCE(c.unvan,''),h.tur,h.kategori,
                 COALESCE(h.aciklama,''),CASE WHEN h.tur='Borç' THEN h.tutar ELSE 0 END,
-                CASE WHEN h.tur='Alacak' THEN h.tutar ELSE 0 END,COALESCE(b.bakiye,0)
-                FROM hareket h LEFT JOIN cari c ON c.id=h.cari_id
-                LEFT JOIN cari_bakiye b ON b.cari_id=h.cari_id
+                CASE WHEN h.tur='Alacak' THEN h.tutar ELSE 0 END,h.bakiye
+                FROM (
+                    SELECT hareket.*, SUM(CASE tur WHEN 'Borç' THEN tutar
+                        WHEN 'Alacak' THEN -tutar ELSE 0 END) OVER (
+                            PARTITION BY cari_id ORDER BY tarih,id
+                            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                        ) AS bakiye
+                    FROM hareket
+                    WHERE cari_id IN (SELECT id FROM cari WHERE tur='Tedarikçi')
+                ) h JOIN cari c ON c.id=h.cari_id
                 WHERE h.kategori IN ('Çarşı-Pazar Alışverişi','Sanayi Alışverişi','Tedarikçi Ödemesi')
                 ORDER BY h.tarih ASC,h.id ASC""").fetchall()
         self.fill_tree(self.alisveris_tree,[(r[0],display_date(r[1]),r[2],r[3],r[4],r[5],
