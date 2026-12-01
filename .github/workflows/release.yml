@@ -159,7 +159,7 @@ jobs:
           endpoint="repos/$GITHUB_REPOSITORY/contents/canli-manifest.json"
           version="${VERSION#v}"
           current="$(gh api "$endpoint?ref=$branch")"
-          current_version="$(jq -r '.content | @base64d | fromjson | .version' <<< "$current")"
+          current_version="$(jq -r '.content | gsub("\\s"; "") | @base64d | fromjson | .version' <<< "$current")"
           if (( current_version >= version )); then
             echo "Shared-use channel already serves v$current_version"
             exit 0
