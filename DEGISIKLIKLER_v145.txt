@@ -1,0 +1,1 @@
+Ortak Kullanım otomatik güncelleme sorgusu her denetimde güncel yayın bilgisini ister. Cari verileri ve bakiyeler değişmez.
