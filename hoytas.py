@@ -3447,10 +3447,20 @@ class HoytasApp(tk.Tk):
         ttk.Label(self.alisveris_cari_tab,
             text="Alışverişleri tedarikçi carisine borç yazın; ödeme yaptığınızda aynı carinin bakiyesi otomatik azalır.",
             foreground="#53645A").pack(anchor="w",pady=(8,6))
-        self.alisveris_tree=self._tree(self.alisveris_cari_tab,
-            ("id","tarih","cari","tur","kategori","aciklama","borc","alacak","bakiye"),
-            ("ID","Tarih","Tedarikçi Cari","İşlem","Tür","Açıklama","Borç TL","Ödeme TL","İşlem Sonrası Bakiye"),
-            (45,100,190,90,155,250,105,105,110))
+        self.alisveris_tree = self._tree(
+            self.alisveris_cari_tab,
+            ("id", "cari", "aciklama", "borc", "alacak", "bakiye"),
+            ("ID", "Tedarikçi Cari", "Alınan Malzeme / Hizmet", "Toplam Borç (TL)", "Ödenen (TL)", "Kalan Borç (TL)"),
+            (45, 220, 380, 130, 120, 130), show_id=False,
+            search_label="Tedarikçi veya malzeme ara:", print_title="Tedarikçi Alışveriş Özeti")
+        details = ttk.LabelFrame(self.alisveris_cari_tab, text="Alınan malzeme ve hizmetler", padding=6)
+        details.pack(fill="x", pady=(6, 0))
+        self.alisveris_aciklama = tk.Text(details, height=3, wrap="word", state="disabled")
+        scrollbar = ttk.Scrollbar(details, orient="vertical", command=self.alisveris_aciklama.yview)
+        self.alisveris_aciklama.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.alisveris_aciklama.pack(side="left", fill="both", expand=True)
+        self.alisveris_tree.bind("<<TreeviewSelect>>", self._show_supplier_purchase_descriptions)
         row=ttk.Frame(self.alisveris_cari_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Çarşı-Pazar Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Çarşı-Pazar Alışverişi")).pack(side="left")
         ttk.Button(row,text="Sanayi Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Sanayi Alışverişi")).pack(side="left",padx=8)
@@ -3537,25 +3547,46 @@ class HoytasApp(tk.Tk):
         self._refresh_selected_module()
         messagebox.showinfo("Ödeme kaydedildi",f"{tutar:,.2f} TL ödeme kaydedildi; tedarikçi cari borcu düşürüldü.",parent=self)
 
+    def _show_supplier_purchase_descriptions(self, _event=None):
+        selection = self.alisveris_tree.selection()
+        description = "Malzeme ve hizmetleri görmek için bir tedarikçi seçin."
+        if selection:
+            values = self.alisveris_tree.item(selection[0], "values")
+            notes = self._supplier_purchase_notes[int(values[0])]
+            description = "\n".join(notes) or "Bu caride alışveriş açıklaması yok."
+        self.alisveris_aciklama.configure(state="normal")
+        self.alisveris_aciklama.delete("1.0", "end")
+        self.alisveris_aciklama.insert("1.0", description)
+        self.alisveris_aciklama.configure(state="disabled")
+
     def refresh_alisveris_cari(self):
-        if not hasattr(self,"alisveris_tree"):return
+        if not hasattr(self, "alisveris_tree"):
+            return
         with connect() as c:
-            rows=c.execute("""SELECT h.id,h.tarih,COALESCE(c.unvan,''),h.tur,h.kategori,
-                COALESCE(h.aciklama,''),CASE WHEN h.tur='Borç' THEN h.tutar ELSE 0 END,
-                CASE WHEN h.tur='Alacak' THEN h.tutar ELSE 0 END,h.bakiye
-                FROM (
-                    SELECT hareket.*, SUM(CASE tur WHEN 'Borç' THEN tutar
-                        WHEN 'Alacak' THEN -tutar ELSE 0 END) OVER (
-                            PARTITION BY cari_id ORDER BY tarih,id
-                            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-                        ) AS bakiye
-                    FROM hareket
-                    WHERE cari_id IN (SELECT id FROM cari WHERE tur='Tedarikçi')
-                ) h JOIN cari c ON c.id=h.cari_id
-                WHERE h.kategori IN ('Çarşı-Pazar Alışverişi','Sanayi Alışverişi','Tedarikçi Ödemesi')
-                ORDER BY h.tarih ASC,h.id ASC""").fetchall()
-        self.fill_tree(self.alisveris_tree,[(r[0],display_date(r[1]),r[2],r[3],r[4],r[5],
-            f"{r[6]:,.2f}",f"{r[7]:,.2f}",f"{r[8]:,.2f}") for r in rows])
+            rows = c.execute("""SELECT b.cari_id, b.unvan, b.toplam_borc, b.toplam_alacak, b.bakiye,
+                       CASE WHEN h.tur='Borç' AND h.kategori <> 'Tedarikçi Ödemesi'
+                            THEN COALESCE(NULLIF(TRIM(h.aciklama), ''), h.kategori) END
+                FROM cari_bakiye b
+                JOIN hareket h ON h.cari_id=b.cari_id
+                WHERE b.tur='Tedarikçi'
+                  AND h.kategori IN ('Çarşı-Pazar Alışverişi', 'Sanayi Alışverişi', 'Tedarikçi Ödemesi')
+                ORDER BY b.unvan COLLATE NOCASE, b.cari_id, h.tarih, h.id""").fetchall()
+        suppliers = {}
+        notes_by_supplier = {}
+        for supplier_id, name, debt, paid, balance, description in rows:
+            suppliers[supplier_id] = (name, debt, paid, balance)
+            notes = notes_by_supplier.setdefault(supplier_id, {})
+            if description:
+                notes.setdefault(normalize_search_text(description), description)
+        self._supplier_purchase_notes = {
+            supplier_id: tuple(notes.values()) for supplier_id, notes in notes_by_supplier.items()
+        }
+        self.fill_tree(self.alisveris_tree, [
+            (supplier_id, name, " • ".join(self._supplier_purchase_notes[supplier_id]),
+             f"{debt:,.2f}", f"{paid:,.2f}", f"{balance:,.2f}")
+            for supplier_id, (name, debt, paid, balance) in suppliers.items()
+        ])
+        self._show_supplier_purchase_descriptions()
 
     def _build_hareket(self):
         bar = ttk.Frame(self.hareket_tab); bar.pack(fill="x")
