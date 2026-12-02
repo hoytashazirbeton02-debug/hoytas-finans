@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
+from tkinter import ttk
 
 from types import MethodType, SimpleNamespace
 from unittest.mock import patch
@@ -12,13 +14,16 @@ from unittest.mock import patch
 import hoytas as h
 from hybrid_audit_bridge import pending_batches
 from hybrid_exchange import exchange_once
+from hybrid_desktop_membership import sign_in
+from hybrid_membership_client import MembershipClient
+from hybrid_runtime import start_background_sync
 from hybrid_identity import configure_identity
 from hybrid_inbound import apply_batch
 from hybrid_offline_login import OfflineLogin
 from login_memory import protect
 
 
-def verify():
+def verify(*, desktop=False):
     assert h.ISOLATED_PROFILE_DIR
     primary = Path(h.DB_PATH)
     secondary = primary.with_name("secondary.db")
@@ -60,6 +65,9 @@ def verify():
         offline.remember(admin, "test-password")
         account = OfflineLogin(primary, endpoint).login(admin["username"], "test-password")
         assert account == {"username": admin["username"], "role": "admin", "session": None}
+
+    if desktop:
+        verify_desktop(account, endpoint)
 
     h.APP_CURRENT_USER = account["username"]
     app = SimpleNamespace(_resolve_site=lambda _: None, _refresh_selected_module=lambda: None,
@@ -108,5 +116,60 @@ def verify():
             assert db.execute("SELECT bakiye FROM cari_bakiye").fetchall() == [(750,)]
 
 
+def verify_desktop(account, endpoint):
+    state = {}
+
+    def sign_in_with_input(parent, client, **kwargs):
+        def enter_credentials():
+            window = next(child for child in parent.winfo_children()
+                          if isinstance(child, h.tk.Toplevel))
+            controls = window.winfo_children()[0].winfo_children()
+            username = next(widget for widget in controls if isinstance(widget, ttk.Combobox))
+            password = next(widget for widget in controls if isinstance(widget, ttk.Entry)
+                            and not isinstance(widget, ttk.Combobox))
+            username.set(account["username"])
+            password.delete(0, "end")
+            password.insert(0, "test-password")
+            next(widget for widget in controls if isinstance(widget, ttk.Button)
+                 and widget.cget("text") == "Çevrimdışı Giriş").invoke()
+
+        parent.after(100, enter_credentials)
+        return sign_in(parent, client, **kwargs)
+
+    with patch.dict(os.environ, {"HOYTAS_MEMBERSHIP_URL": endpoint, "HOYTAS_SYNC_URL": endpoint,
+                                 "LOCALAPPDATA": h.ISOLATED_PROFILE_DIR}), \
+            patch.object(MembershipClient, "warm_up"), \
+            patch.object(MembershipClient, "login", side_effect=AssertionError("Unexpected central login")) as online, \
+            patch("hybrid_desktop_membership.sign_in", sign_in_with_input), \
+            patch.object(h.messagebox, "askyesno", return_value=True), \
+            patch.object(h.HoytasApp, "check_for_updates_silent"):
+        def timeout(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, h.tk.Toplevel):
+                    child.destroy()
+            state["timeout"] = True
+
+        original = h.HoytasApp._central_login
+        def central_login(parent):
+            timer = parent.after(8000, lambda: timeout(parent))
+            try:
+                return original(parent)
+            finally:
+                parent.after_cancel(timer)
+
+        with patch.object(h.HoytasApp, "_central_login", central_login):
+            app = h.HoytasApp()
+        try:
+            assert not state
+            assert app.membership_offline and app.membership_session is None
+            assert app.current_user == {"username": account["username"], "role": "Yönetici"}
+            start_background_sync(app, h.connect, h.USER_DATA_DIR)
+            assert any(isinstance(widget, ttk.Label) and "Çevrimdışı çalışma" in widget.cget("text")
+                       for widget in app.pack_slaves())
+            online.assert_not_called()
+        finally:
+            app.destroy()
+
+
 if __name__ == "__main__":
-    verify()
+    verify(desktop="--desktop" in sys.argv)

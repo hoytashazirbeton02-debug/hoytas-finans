@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [release-v145]
+    branches: [release-v146]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -58,11 +58,16 @@ jobs:
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v137_integrity.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $env:HOYTAS_HYBRID_CAPTURE = '1'
+          python test_offline_continuity.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:HOYTAS_HYBRID_CAPTURE
           Remove-Item Env:HOYTAS_PROFILE_DIR
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-v145'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-v146'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
