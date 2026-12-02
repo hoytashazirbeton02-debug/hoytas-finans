@@ -1,0 +1,112 @@
+"""Rehearse offline access, financial writes, replay and backup on test data."""
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+
+from types import MethodType, SimpleNamespace
+from unittest.mock import patch
+
+import hoytas as h
+from hybrid_audit_bridge import pending_batches
+from hybrid_exchange import exchange_once
+from hybrid_identity import configure_identity
+from hybrid_inbound import apply_batch
+from hybrid_offline_login import OfflineLogin
+from login_memory import protect
+
+
+def verify():
+    assert h.ISOLATED_PROFILE_DIR
+    primary = Path(h.DB_PATH)
+    secondary = primary.with_name("secondary.db")
+    with patch.dict(os.environ, {"HOYTAS_HYBRID_CAPTURE": "0"}):
+        for path, slot in ((primary, 1), (secondary, 2)):
+            with h.connect(path) as db:
+                db.execute("INSERT INTO cari(id,tur,unvan,created_at) VALUES(1,'Müşteri','Deneme','2026-12-02')")
+                configure_identity(db, slot)
+
+    admin = {"username": "deneme-admin", "role": "admin", "session": "central-session"}
+    endpoint = "https://offline-test.invalid"
+    offline = OfflineLogin(primary, endpoint)
+
+    def fake_protect(data, *, decrypt=False):
+        # Windows DPAPI is supplied by the OS in production.
+        return bytes(byte ^ 0xA5 for byte in data)
+
+    def rejects(cache, username, password):
+        try:
+            cache.login(username, password)
+        except RuntimeError:
+            return
+        raise AssertionError("Invalid offline credentials accepted")
+
+    cipher = protect if os.name == "nt" else fake_protect
+    protection = nullcontext() if os.name == "nt" else patch("hybrid_offline_login.protect", cipher)
+    with protection:
+        rejects(offline, admin["username"], "test-password")
+        offline.remember({"username": "member", "role": "member"}, "test-password")
+        assert not offline.path.exists()
+        offline.remember(admin, "test-password")
+        payload = json.loads(cipher(offline.path.read_bytes(), decrypt=True))
+        assert "central-session" not in repr(payload) and "test-password" not in repr(payload)
+        rejects(offline, admin["username"], "wrong-password")
+        rejects(OfflineLogin(primary, "https://other.invalid"), admin["username"], "test-password")
+        payload["time"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        offline.path.write_bytes(cipher(json.dumps(payload).encode()))
+        rejects(offline, admin["username"], "test-password")
+        offline.remember(admin, "test-password")
+        account = OfflineLogin(primary, endpoint).login(admin["username"], "test-password")
+        assert account == {"username": admin["username"], "role": "admin", "session": None}
+
+    h.APP_CURRENT_USER = account["username"]
+    app = SimpleNamespace(_resolve_site=lambda _: None, _refresh_selected_module=lambda: None,
+                          current_user=account)
+    app._prompt_for_cari = MethodType(h.HoytasApp._prompt_for_cari, app)
+    app.prompt = lambda *_: dict(
+        tarih="2026-12-02", cari="1 - Deneme", santiye="", beton_cinsi="C30", m3="10", fiyat="100",
+        pompa_ucreti="0", mikser_nakliye_ucreti="0", durum="Vadeli", aciklama="Prova")
+    with patch.object(h.messagebox, "showerror") as errors, patch.object(h.messagebox, "showinfo"):
+        h.HoytasApp.add_beton(app)
+        app.prompt = lambda *_: dict(tarih="2026-12-02", tutar="250", yontem="Nakit", aciklama="Prova")
+        h.HoytasApp.cari_tahsilat(app, (1, "Deneme"))
+        errors.assert_not_called()
+    with h.connect() as db:
+        batches = pending_batches(db)
+    assert len(batches) == 2
+    uploaded = {}
+
+    def pull(after, limit):
+        return [(seq, batch_id, events) for seq, (batch_id, events)
+                in enumerate(uploaded.items(), 1) if seq > after][:limit]
+
+    def push(batch_id, events):
+        assert uploaded.setdefault(batch_id, events) == events
+        return batch_id
+
+    relay = SimpleNamespace(pull=pull, push=push)
+    assert exchange_once(h.connect, relay) == (0, 2)
+    connect_secondary = lambda: h.connect(secondary)
+    assert exchange_once(connect_secondary, relay) == (2, 0)
+    assert exchange_once(h.connect, relay) == (2, 0)
+    assert exchange_once(connect_secondary, relay) == (0, 0)
+    for batch in batches:
+        assert apply_batch(connect_secondary, *batch) == "duplicate"
+
+    backup = Path(h.HoytasApp._create_backup_file(app))
+    restored = backup.with_name("restore.db")
+    with sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True) as source, sqlite3.connect(restored) as copy:
+        source.backup(copy)
+    for path in (primary, secondary, restored):
+        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+            assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            assert db.execute("SELECT miktar_m3, toplam FROM beton_satis").fetchall() == [(10, 1000)]
+            assert db.execute("SELECT tutar FROM nakit_kasa").fetchall() == [(250,)]
+            assert db.execute("SELECT bakiye FROM cari_bakiye").fetchall() == [(750,)]
+
+
+if __name__ == "__main__":
+    verify()

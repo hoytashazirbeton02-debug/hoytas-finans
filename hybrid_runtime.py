@@ -34,8 +34,9 @@ def start_background_sync(app, connect, data_directory):
     if not endpoint:
         return
     session = getattr(app, "membership_session", None)
+    offline = getattr(app, "membership_offline", False)
     token = session or os.environ.get("HOYTAS_SYNC_TOKEN", "")
-    relay = production_relay(connect, endpoint, token)
+    relay = None if offline else production_relay(connect, endpoint, token)
     results = Queue()
     status = ttk.Label(app, anchor="w", padding=(8, 3))
     # Reserve space before the main layout distributes the remaining height.
@@ -48,6 +49,9 @@ def start_background_sync(app, connect, data_directory):
         count = "—" if pending is None else str(pending)
         status.configure(text=f"{state}  |  Son eşitleme: {last_sync}  |  Gönderilmeyi bekleyen hareket: {count}")
 
+    if offline:
+        status.configure(text="Çevrimdışı çalışma | Merkezi giriş yapıldığında bekleyen kayıtlar eşitlenir.")
+        return
     show_status("Sunucuya bağlanıyor")
     client = getattr(app, "membership_client", None)
     with connect() as db:

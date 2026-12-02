@@ -33,7 +33,7 @@ def run_request(window, controls, work, success, *, finished=None):
     window.after(100, poll)
 
 
-def sign_in(parent, client, *, setup_admin=False, prepare=None):
+def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
     window = tk.Toplevel(parent)
     window.title("HOYTAŞ Hazır Beton - Merkezi Giriş")
     if parent.winfo_viewable():
@@ -52,7 +52,7 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None):
     account = None
     status = tk.StringVar(window, "")
     ttk.Label(frame, textvariable=status, wraplength=320).grid(
-        row=6, column=0, columnspan=2, pady=(10, 0), sticky="w")
+        row=7, column=0, columnspan=2, pady=(10, 0), sticky="w")
     Thread(target=client.warm_up, name="HOYTAS-LoginWake", daemon=True).start()
 
     def credentials():
@@ -72,7 +72,8 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None):
 
         def signed_in(result):
             nonlocal account
-            fields.save(name, secret, remember)
+            if result["session"] is not None:
+                fields.save(name, secret, remember)
             account = result
             window.destroy()
 
@@ -81,11 +82,43 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None):
                 signed_in(result)
                 return
             status.set("Giriş onaylandı. Çalışma kayıtları hazırlanıyor…")
-            run_request(window, controls, lambda: prepare(result), lambda _: signed_in(result),
+            def prepare_online():
+                prepare(result)
+                if offline is not None:
+                    try:
+                        offline.remember(result, secret)
+                    except OSError:
+                        return False
+                return True
+
+            def prepared(saved):
+                if not saved:
+                    messagebox.showwarning("HOYTAŞ", "Çevrimdışı giriş yetkisi bu bilgisayarda kaydedilemedi.", parent=window)
+                signed_in(result)
+
+            run_request(window, controls, prepare_online, prepared,
                         finished=lambda: status.set(""))
 
         run_request(window, controls, lambda: client.login(name, secret), authenticated,
                     finished=lambda: status.set(""))
+
+    def login_offline():
+        name, secret = credentials()
+        if not name or not secret:
+            status.set("Kullanıcı adı ve şifrenizi girin.")
+            return
+        if not messagebox.askyesno(
+            "Çevrimdışı çalışma",
+            "İşlemler bu bilgisayara kaydedilir. Bağlantı döndüğünde eşitlemek için programı yeniden açıp merkezi giriş yapın.",
+            parent=window,
+        ):
+            return
+        run_request(window, controls, lambda: offline.login(name, secret), signed_in_offline)
+
+    def signed_in_offline(result):
+        nonlocal account
+        account = result
+        window.destroy()
 
     def request():
         invitation = simpledialog.askstring("Yeni üyelik", "Yöneticiden aldığınız davet kodu",
@@ -115,6 +148,10 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None):
         setup_button = ttk.Button(frame, text="İlk Yönetici Hesabını Oluştur", command=setup)
         setup_button.grid(row=5, column=0, columnspan=2, pady=(8, 0))
         controls.append(setup_button)
+    if offline is not None and offline.path.is_file():
+        offline_button = ttk.Button(frame, text="Çevrimdışı Giriş", command=login_offline)
+        offline_button.grid(row=6, column=0, columnspan=2, pady=(8, 0))
+        controls.append(offline_button)
     password.bind("<Return>", lambda _: login())
     username.focus_set()
     parent.wait_window(window)
