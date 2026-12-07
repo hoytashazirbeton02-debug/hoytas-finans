@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 147
+APP_VERSION = 148
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -447,9 +447,9 @@ PAZAR_CALISMASI = "Pazar çalışması"
 
 
 def puantaj_sureleri(durum, baslangic, bitis, mola, normal, manuel_mesai=None):
-    if durum in ("İzin", "Devamsız", "Tatil"):
+    if durum in ("İzin", "Devamsız", "Tatil", PAZAR_CALISMASI):
         return 0, 0, 0, 0
-    if durum not in ("Çalıştı", PAZAR_CALISMASI):
+    if durum != "Çalıştı":
         raise ValueError("Bir çalışma durumu seçin.")
     start, end = (datetime.strptime(value, "%H:%M") for value in (baslangic, bitis))
     duration = int((end - start).total_seconds() // 60)
@@ -460,8 +460,6 @@ def puantaj_sureleri(durum, baslangic, bitis, mola, normal, manuel_mesai=None):
     if not 0 <= pause < duration or not 0 <= regular <= 24 * 60:
         raise ValueError("Saatleri, molayı ve normal çalışma süresini kontrol edin.")
     net = duration - pause
-    if durum == PAZAR_CALISMASI:
-        return pause, regular, net, 0
     if manuel_mesai is not None:
         regular_worked = min(net, regular)
         if regular_worked + manuel_mesai + pause > 24 * 60:
@@ -514,15 +512,7 @@ def puantaj_girilen_mesai_tutari(saatlik, dakika):
         Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def puantaj_pazar_tutari(salary, days, paid_days):
-    if not days:
-        return Decimal("0.00")
-    return (puantaj_ucret_bol(salary, paid_days) * days).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-
-def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *,
-                         hourly=None, paid_days="30", revoke=False):
+def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *, hourly=None, revoke=False):
     period = first.strftime("%Y-%m")
     existing = db.execute("SELECT odeme_id FROM puantaj_onay WHERE personel_id=? AND donem=?",
                           (personel_id, period)).fetchone()
@@ -537,37 +527,28 @@ def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *,
                   (personel_id, period)).fetchone():
         raise ValueError("Bu dönem için mevcut bir mesai hareketi var. Önce o kaydı kontrol edin.")
     last = first.replace(day=monthrange(first.year, first.month)[1])
-    overtime, sundays = db.execute("""SELECT COALESCE(SUM(mesai_dakika),0),
-        COUNT(CASE WHEN durum=? THEN 1 END) FROM personel_puantaj
-        WHERE personel_id=? AND tarih BETWEEN ? AND ?""",
-        (PAZAR_CALISMASI, personel_id, first.isoformat(), last.isoformat())).fetchone()
+    overtime = db.execute("""SELECT COALESCE(SUM(mesai_dakika),0) FROM personel_puantaj
+        WHERE personel_id=? AND tarih BETWEEN ? AND ? AND durum<>?""",
+        (personel_id, first.isoformat(), last.isoformat(), PAZAR_CALISMASI)).fetchone()[0]
     employee = db.execute("SELECT maas FROM personel WHERE id=?", (personel_id,)).fetchone()
     if employee is None:
         raise ValueError("Personel kaydı bulunamadı.")
     salary = employee[0]
-    sunday_amount = puantaj_pazar_tutari(salary, sundays, paid_days)
-    if not overtime and sundays:
-        amount = sunday_amount
-        if hourly is not None:
-            hourly = ""
-    elif hourly is None:
-        amount = sunday_amount + puantaj_mesai_tutari(salary, overtime, divisor, factor)
+    if hourly is None:
+        amount = puantaj_mesai_tutari(salary, overtime, divisor, factor)
     else:
         hourly = str(puantaj_girilen_saat_ucreti(hourly))
-        amount = sunday_amount + puantaj_girilen_mesai_tutari(hourly, overtime)
+        amount = puantaj_girilen_mesai_tutari(hourly, overtime)
     if amount <= 0:
         raise ValueError("Onay için pozitif bir mesai tutarı olmalı.")
-    description = f"Puantaj · {overtime // 60} sa {overtime % 60} dk"
-    if sundays:
-        description += f" · Pazar çalışması {sundays} gün ({sunday_amount} TL)"
-    saved_divisor = paid_days if sundays and hourly is not None else divisor
     payment_id = db.execute("""INSERT INTO maas_odeme
         (tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu)
         VALUES(?,?,?,?,'',?,'Mesai')""",
-        (date.today().isoformat(), personel_id, period, str(amount), description)).lastrowid
+        (date.today().isoformat(), personel_id, period, str(amount),
+         f"Puantaj · {overtime // 60} sa {overtime % 60} dk")).lastrowid
     db.execute("""INSERT INTO puantaj_onay
         (personel_id,donem,odeme_id,maas,bolen,katsayi,mesai_dakika,saatlik_mesai_ucreti)
-        VALUES(?,?,?,?,?,?,?,?)""", (personel_id, period, payment_id, str(salary), saved_divisor, factor, overtime, hourly))
+        VALUES(?,?,?,?,?,?,?,?)""", (personel_id, period, payment_id, str(salary), divisor, factor, overtime, hourly))
 
 
 def connect(path=None):
@@ -3822,7 +3803,7 @@ class HoytasApp(tk.Tk):
         navigation.pack(fill="x", pady=(0, 6))
         grid_area = ttk.Frame(left)
         grid_area.pack(fill="both", expand=True)
-        ttk.Label(left, text="Mesai saatini yazıp Enter’a basın. Pazar için Durum’dan Pazar çalışması seçin.").pack(
+        ttk.Label(left, text="Mesai saatini yazıp Enter’a basın. Pazar günü Durum’dan Çalıştı’yı seçip kaydedin.").pack(
             before=grid_area, anchor="w", pady=(0, 5))
         canvas = tk.Canvas(grid_area, highlightthickness=0, background="white")
         scroll = ttk.Scrollbar(grid_area, orient="vertical", command=canvas.yview)
@@ -3852,12 +3833,14 @@ class HoytasApp(tk.Tk):
                   wraplength=210).pack(anchor="w", pady=(0, 10))
         fields = ttk.Frame(panel)
         fields.pack(fill="x")
+        time_fields = []
         for row, (title, variable) in enumerate((
             ("Durum", status), ("Başlangıç (SS:DD)", start), ("Bitiş (SS:DD)", end),
             ("Mola (dk)", pause),
             ("Manuel mesai (saat)", manual),
         )):
-            ttk.Label(fields, text=title).grid(row=row, column=0, sticky="w", pady=5)
+            field_label = ttk.Label(fields, text=title)
+            field_label.grid(row=row, column=0, sticky="w", pady=5)
             if variable is status:
                 widget = ttk.Combobox(fields, textvariable=variable, values=statuses, state="readonly", width=17)
             else:
@@ -3865,11 +3848,13 @@ class HoytasApp(tk.Tk):
             widget.grid(row=row, column=1, padx=(6, 0), sticky="ew")
             if variable is status:
                 status_box = widget
+            if variable is not status:
+                time_fields.extend((field_label, widget))
             if variable is manual:
                 manual_entry = widget
-        ttk.Label(panel, text="Normal çalışma süresi 10 saat").pack(anchor="w", pady=(4, 0))
-        ttk.Label(panel, text="Mesai yoksa boş bırakın.",
-                  wraplength=210).pack(anchor="w", pady=(4, 0))
+        time_hint = ttk.Label(fields, text="Normal çalışma süresi 10 saat.\nMesai yoksa boş bırakın.")
+        time_hint.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        time_fields.append(time_hint)
         ttk.Label(panel, textvariable=preview, wraplength=210).pack(anchor="w", pady=12)
 
         def minutes(value):
@@ -3887,8 +3872,8 @@ class HoytasApp(tk.Tk):
         def totals(pid):
             rows = [row for (employee, _), row in daily.items() if employee == pid]
             return (sum(row[0] in ("Çalıştı", PAZAR_CALISMASI) for row in rows), sum(row[0] == "İzin" for row in rows),
-                    sum(row[0] == "Devamsız" for row in rows), sum(row[5] for row in rows),
-                    sum(row[6] for row in rows), sum(row[0] == PAZAR_CALISMASI for row in rows))
+                    sum(row[0] == "Devamsız" for row in rows), sum(row[5] for row in rows if row[0] != PAZAR_CALISMASI),
+                    sum(row[6] for row in rows if row[0] != PAZAR_CALISMASI), sum(row[0] == PAZAR_CALISMASI for row in rows))
 
         def show_summary(*_):
             if not selected:
@@ -3898,69 +3883,87 @@ class HoytasApp(tk.Tk):
             worked, leave, absent, net, overtime, sundays = totals(pid)
             name, salary = roster[pid]
             known = approved.get(pid)
-            divisor = paid_days.get()
             hourly = None
-            try:
-                if known:
-                    salary, saved_divisor, multiplier, amount, saved_hourly = known
-                    if sundays:
-                        divisor = saved_divisor
-                    amount = Decimal(str(amount))
-                    if overtime:
-                        hourly = (Decimal(saved_hourly) if saved_hourly
-                                  else puantaj_mesai_saat_ucreti(salary, saved_divisor, multiplier))
-                else:
-                    amount = puantaj_pazar_tutari(salary, sundays, divisor)
-                    if overtime:
-                        hourly = puantaj_girilen_saat_ucreti(rate.get())
-                        amount += puantaj_girilen_mesai_tutari(hourly, overtime)
-            except (ValueError, ArithmeticError):
-                amount = None
+            if known:
+                salary, divisor, multiplier, amount, saved_hourly = known
+                amount = Decimal(str(amount))
+                try:
+                    hourly = (Decimal(saved_hourly) if saved_hourly is not None
+                              else puantaj_mesai_saat_ucreti(salary, divisor, multiplier))
+                except (ValueError, ArithmeticError):
+                    pass
+            else:
+                try:
+                    hourly = puantaj_girilen_saat_ucreti(rate.get())
+                    amount = puantaj_girilen_mesai_tutari(hourly, overtime)
+                except (ValueError, ArithmeticError):
+                    amount = None
 
             def tl(value):
                 rounded = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 return f"{rounded:,.2f}".translate(str.maketrans(",.", ".,")) + " TL"
 
-            try:
-                daily_rate = tl(puantaj_ucret_bol(salary, divisor))
-                sunday_amount = tl(puantaj_pazar_tutari(salary, sundays, divisor))
-            except (ValueError, ArithmeticError):
-                daily_rate = sunday_amount = "—"
-            payment = "Mesai tutarı için saatlik ücreti ve maaş gün bölenini kontrol edin."
-            if amount is not None:
-                label = "Onaylı mesai" if known else "Aylık mesai ücreti"
-                payment = f"{label} {tl(amount)}  ·  Maaş + mesai {tl(Decimal(str(salary)) + amount)}"
-            sunday_summary = f"  ·  Pazar çalışması {sundays} gün ({sunday_amount})" if sundays else ""
-            overtime_summary = f"Fazla mesai {minutes(overtime)}"
-            if hourly is not None:
-                overtime_summary += f" × {tl(hourly)} / sa"
+            def rate_label(divisor, unit):
+                try:
+                    return tl(puantaj_ucret_bol(salary, divisor)) + f" / {unit}"
+                except (ValueError, ArithmeticError):
+                    return "—"
+
+            if amount is None and overtime:
+                payment = "Aylık mesai tutarı için saatlik mesai ücretini girin."
+            else:
+                amount = amount if amount is not None else Decimal(0)
+                label = "Onaylı fazla mesai" if known else "Aylık fazla mesai ücreti"
+                formula = ""
+                if hourly is not None and overtime:
+                    displayed_rate = hourly.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    displayed_total = (displayed_rate * overtime / 60).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    equals = "=" if displayed_total == amount else "≈"
+                    formula = f"{tl(hourly)} / sa × {minutes(overtime)} {equals} "
+                payment = f"{label}: {formula}{tl(amount)}\nMaaş + mesai {tl(Decimal(str(salary)) + amount)}"
             summary.set(
                 f"{name}  ·  Aylık maaş {tl(salary)}\n"
-                f"Toplam çalışma {minutes(net)}  ·  {overtime_summary}\n"
+                f"Toplam çalışma {minutes(net)}  ·  Fazla mesai {minutes(overtime)}\n"
                 f"Çalışma {worked} gün  ·  İzin {leave} gün  ·  Devamsızlık {absent} gün\n"
-                f"Günlük ücret {daily_rate}{sunday_summary}\n"
+                f"Günlük ücret {rate_label(paid_days.get(), 'gün')}  ·  Pazar çalışması {sundays} gün\n"
                 f"{payment}"
             )
-            approve_button.configure(state="normal" if not known and amount is not None and amount > 0 else "disabled")
+            approve_button.configure(state="disabled" if known or not overtime or amount is None else "normal")
             revoke_button.configure(state="normal" if known else "disabled")
 
+        def sunday_selected():
+            return selected is not None and first.replace(day=selected[1]).weekday() == 6
+
+        def daily_status():
+            if sunday_selected() and status.get() == "Çalıştı":
+                return PAZAR_CALISMASI
+            return status.get()
+
         def daily_durations():
-            if status.get() == PAZAR_CALISMASI and (not selected or first.replace(day=selected[1]).weekday() != 6):
-                raise ValueError("Pazar çalışması yalnızca pazar gününe kaydedilebilir.")
-            override = puantaj_manuel_mesai(manual.get()) if status.get() == "Çalıştı" else None
-            durations = puantaj_sureleri(status.get(), start.get(), end.get(), pause.get(), normal_hours, override or 0)
+            state = daily_status()
+            override = puantaj_manuel_mesai(manual.get()) if state == "Çalıştı" else None
+            durations = puantaj_sureleri(state, start.get(), end.get(), pause.get(), normal_hours, override or 0)
             return durations, override
 
         def daily_preview(*_):
             locked = selected and selected[0] in approved
-            state = "disabled" if locked or status.get() != "Çalıştı" else "normal"
+            is_sunday = sunday_selected()
+            for widget in time_fields:
+                if is_sunday:
+                    widget.grid_remove()
+                else:
+                    widget.grid()
+            state = "disabled" if locked or daily_status() != "Çalıştı" else "normal"
             manual_entry.configure(state=state)
             if inline_entry is not None:
                 inline_entry.configure(state=state)
+            if is_sunday:
+                preview.set("Pazar çalışması" if daily_status() == PAZAR_CALISMASI else "")
+                return
             try:
                 (_, _, net, overtime), _ = daily_durations()
-                detail = "1 günlük ücret" if status.get() == PAZAR_CALISMASI else f"Fazla mesai {minutes(overtime)}"
-                preview.set(f"Net çalışma {minutes(net)}\n{detail}")
+                preview.set(f"Net çalışma {minutes(net)}\nFazla mesai {minutes(overtime)}")
             except ValueError as error:
                 preview.set(str(error))
             except ArithmeticError:
@@ -3979,11 +3982,11 @@ class HoytasApp(tk.Tk):
             row = daily.get(selected)
             default_start, default_end = schedules[schedule.get()]
             is_sunday = first.replace(day=day).weekday() == 6
-            status_box.configure(values=(*statuses, PAZAR_CALISMASI) if is_sunday else statuses)
-            if row and row[0] in ("Çalıştı", PAZAR_CALISMASI):
+            if row and row[0] == "Çalıştı" and not is_sunday:
                 values = (*row[:3], str(row[3]))
             else:
-                values = (row[0] if row else "Çalıştı", default_start, default_end, "0")
+                chosen_status = row[0] if row and row[0] != PAZAR_CALISMASI else "Çalıştı"
+                values = (chosen_status, default_start, default_end, "0")
             for variable, value in zip((status, start, end, pause), values):
                 variable.set(value)
             stored_minutes = (row[7] if row[7] is not None else row[6]) if row else 0
@@ -4030,7 +4033,9 @@ class HoytasApp(tk.Tk):
                 for col, day in enumerate(days, 1):
                     row = daily.get((pid, day))
                     label, bg = "—", "#F3F6FA"
-                    if row:
+                    if row and row[0] == PAZAR_CALISMASI:
+                        label = "Çalıştı"
+                    elif row:
                         label = row[0] if row[0] != "Çalıştı" else minutes(row[5] - row[6])
                         if row[6]:
                             label += f" + {minutes(row[6])}"
@@ -4106,14 +4111,14 @@ class HoytasApp(tk.Tk):
                         db.execute("DELETE FROM personel_puantaj WHERE personel_id=? AND tarih=?", (pid, day_key))
                     else:
                         durations, override = daily_durations()
-                        times = (start.get(), end.get()) if status.get() in ("Çalıştı", PAZAR_CALISMASI) else ("", "")
+                        times = (start.get(), end.get()) if daily_status() == "Çalıştı" else ("", "")
                         db.execute("""INSERT INTO personel_puantaj
                             (personel_id,tarih,durum,baslangic,bitis,mola,normal_dakika,net_dakika,mesai_dakika,manuel_mesai_dakika)
                             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(personel_id,tarih) DO UPDATE SET
                             durum=excluded.durum,baslangic=excluded.baslangic,bitis=excluded.bitis,
                             mola=excluded.mola,normal_dakika=excluded.normal_dakika,net_dakika=excluded.net_dakika,
                             mesai_dakika=excluded.mesai_dakika, manuel_mesai_dakika=excluded.manuel_mesai_dakika""",
-                            (pid, day_key, status.get(), *times, *durations, override))
+                            (pid, day_key, daily_status(), *times, *durations, override))
                 refresh()
             except (ValueError, ArithmeticError, sqlite3.Error) as error:
                 messagebox.showerror("Puantaj kaydedilemedi", str(error), parent=win)
@@ -4128,7 +4133,7 @@ class HoytasApp(tk.Tk):
             try:
                 with connect() as db:
                     db.execute("BEGIN IMMEDIATE")
-                    save_puantaj_approval(db, pid, first, hourly=rate.get(), paid_days=paid_days.get(), revoke=revoke)
+                    save_puantaj_approval(db, pid, first, hourly=rate.get(), revoke=revoke)
                 refresh()
                 self._refresh_selected_module()
                 if after_change:
@@ -4140,8 +4145,9 @@ class HoytasApp(tk.Tk):
             rows = [("Personel", "Tarih", "Durum", "Başlangıç", "Bitiş", "Net", "Fazla mesai")]
             for (pid, day), row in sorted(daily.items(), key=lambda item: (item[0][1], item[0][0])):
                 if pid in roster:
-                    rows.append((roster[pid][0], f"{first.replace(day=day):%d.%m.%Y}", *row[:3],
-                                 minutes(row[5]), minutes(row[6])))
+                    details = ("Çalıştı", "", "", "", "") if row[0] == PAZAR_CALISMASI else (
+                        *row[:3], minutes(row[5]), minutes(row[6]))
+                    rows.append((roster[pid][0], f"{first.replace(day=day):%d.%m.%Y}", *details))
             for pid, (name, salary) in roster.items():
                 worked, leave, absent, net, overtime, sundays = totals(pid)
                 known = approved.get(pid)
@@ -4150,13 +4156,10 @@ class HoytasApp(tk.Tk):
                 else:
                     try:
                         hourly = rate.get() if selected and selected[0] == pid else draft_rates.get(pid, "")
-                        draft = puantaj_pazar_tutari(salary, sundays, paid_days.get())
-                        if overtime:
-                            draft += puantaj_girilen_mesai_tutari(hourly, overtime)
-                        amount = f"Taslak {draft:.2f} TL"
+                        amount = f"Taslak {puantaj_girilen_mesai_tutari(hourly, overtime):.2f} TL" if overtime else ""
                     except (ValueError, ArithmeticError):
                         amount = ""
-                rows.append((name, "Aylık toplam", f"{worked} çalışma / {leave} izin", f"{absent} devamsız",
+                rows.append((name, "Aylık toplam", f"{worked} çalışma / {leave} izin / {sundays} Pazar çalışması", f"{absent} devamsız",
                              amount, minutes(net), minutes(overtime)))
             title = f"Personel Puantajı {month_key()}"
             try:

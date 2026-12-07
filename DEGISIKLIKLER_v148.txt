@@ -1,0 +1,5 @@
+HOYTAŞ v148
+
+- Puantajda Pazar günü için Durum alanından Çalıştı seçilip kaydedilir.
+- Pazar çalışması aylık özette gün olarak sayılır. Yeni kayıtlara saat ve ücret işlemez.
+- Önceden onaylanmış maaş hareketleri korunur.

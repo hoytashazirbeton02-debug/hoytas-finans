@@ -76,24 +76,24 @@ class PuantajTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM personel_puantaj").fetchone(), (3,))
             self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
 
-    def test_sunday_pay_uses_daily_rate_and_combines_with_weekday_overtime(self):
+    def test_sunday_attendance_does_not_generate_overtime_pay(self):
         with tempfile.TemporaryDirectory() as folder, connect(Path(folder) / "puantaj.db") as db:
             employee = db.execute("INSERT INTO personel(ad,maas) VALUES('Örnek Personel',30000)").lastrowid
-            sunday = puantaj_sureleri(PAZAR_CALISMASI, "08:00", "18:00", "0", "10")
-            self.assertEqual(sunday, (0, 600, 600, 0))
+            sunday = puantaj_sureleri(PAZAR_CALISMASI, "", "", "", "")
+            self.assertEqual(sunday, (0, 0, 0, 0))
             insert_day = """INSERT INTO personel_puantaj
                 (personel_id,tarih,durum,baslangic,bitis,mola,normal_dakika,net_dakika,mesai_dakika)
                 VALUES(?,?,?,'08:00','18:00',?,?,?,?)"""
             db.execute(insert_day, (employee, "2026-12-06", PAZAR_CALISMASI, *sunday))
             month = date(2026, 12, 1)
-            save_puantaj_approval(db, employee, month, hourly="")
-            self.assertEqual(db.execute("SELECT tutar FROM maas_odeme").fetchone(), (1000,))
-            save_puantaj_approval(db, employee, month, revoke=True)
+            with self.assertRaisesRegex(ValueError, "pozitif"):
+                save_puantaj_approval(db, employee, month, hourly="240")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM maas_odeme").fetchone(), (0,))
             db.execute(insert_day, (employee, "2026-12-07", "Çalıştı", 0, 600, 720, 120))
-            save_puantaj_approval(db, employee, month, hourly="240", paid_days="25")
-            save_puantaj_approval(db, employee, month, hourly="240", paid_days="25")
-            self.assertEqual(db.execute("SELECT tutar FROM maas_odeme").fetchall(), [(1680,)])
-            self.assertEqual(db.execute("SELECT bolen,mesai_dakika FROM puantaj_onay").fetchone(), ("25", 120))
+            save_puantaj_approval(db, employee, month, hourly="240")
+            save_puantaj_approval(db, employee, month, hourly="240")
+            self.assertEqual(db.execute("SELECT tutar FROM maas_odeme").fetchall(), [(480,)])
+            self.assertEqual(db.execute("SELECT mesai_dakika FROM puantaj_onay").fetchone(), (120,))
 
 
 def verify_desktop():
@@ -128,18 +128,21 @@ def verify_desktop():
                           and widget.cget("text") == "06 Paz")
             assert header.cget("bg") == "#653A91"
             statuses = next(widget for widget in widgets if isinstance(widget, h.ttk.Combobox)
-                            and PAZAR_CALISMASI in widget.cget("values"))
-            statuses.set(PAZAR_CALISMASI)
+                            and "Çalıştı" in widget.cget("values"))
+            statuses.set("Çalıştı")
+            for label in ("Başlangıç (SS:DD)", "Bitiş (SS:DD)", "Manuel mesai (saat)"):
+                assert not next(widget for widget in widgets if isinstance(widget, h.ttk.Label)
+                                and widget.cget("text") == label).winfo_ismapped()
             next(widget for widget in widgets if isinstance(widget, h.ttk.Button)
                  and widget.cget("text") == "Kaydet").invoke()
             app.update()
             with h.connect() as db:
-                assert db.execute("SELECT tarih,durum,net_dakika,mesai_dakika FROM personel_puantaj").fetchall() == [
-                    ("2026-12-06", PAZAR_CALISMASI, 600, 0)
+                assert db.execute("SELECT tarih,durum,baslangic,bitis,net_dakika,mesai_dakika FROM personel_puantaj").fetchall() == [
+                    ("2026-12-06", PAZAR_CALISMASI, "", "", 0, 0)
                 ]
             assert not errors, errors
             cell = next(widget for widget in descendants(window) if isinstance(widget, h.tk.Button)
-                        and widget.cget("text") == PAZAR_CALISMASI)
+                        and widget.cget("text") == "Çalıştı")
             assert cell.cget("bg") == "#EDE1FA"
     finally:
         app.destroy()
