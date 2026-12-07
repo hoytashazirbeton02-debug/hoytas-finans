@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [release-v146]
+    branches: [release-v147]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -33,6 +33,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v123_ui.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_puantaj.py --desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v129_concrete.py
@@ -67,7 +70,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-v146'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-v147'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

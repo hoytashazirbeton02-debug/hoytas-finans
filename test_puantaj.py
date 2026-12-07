@@ -94,3 +94,61 @@ class PuantajTests(unittest.TestCase):
             save_puantaj_approval(db, employee, month, hourly="240", paid_days="25")
             self.assertEqual(db.execute("SELECT tutar FROM maas_odeme").fetchall(), [(1680,)])
             self.assertEqual(db.execute("SELECT bolen,mesai_dakika FROM puantaj_onay").fetchone(), ("25", 120))
+
+
+def verify_desktop():
+    from unittest.mock import patch
+
+    import hoytas as h
+
+    class TestDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 6)
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    assert h.ISOLATED_PROFILE_DIR
+    with h.connect() as db:
+        employee = db.execute("INSERT INTO personel(ad,maas) VALUES('Puantaj Test',30000)").lastrowid
+    app = h.tk.Tk()
+    errors = []
+    app.report_callback_exception = lambda *error: errors.append(error)
+    try:
+        with patch.object(h, "date", TestDate):
+            h.HoytasApp.show_puantaj(app, employee)
+            app.update()
+            window = next(child for child in app.winfo_children() if isinstance(child, h.tk.Toplevel))
+            assert window.state() == "zoomed"
+            widgets = list(descendants(window))
+            header = next(widget for widget in widgets if isinstance(widget, h.tk.Label)
+                          and widget.cget("text") == "06 Paz")
+            assert header.cget("bg") == "#653A91"
+            statuses = next(widget for widget in widgets if isinstance(widget, h.ttk.Combobox)
+                            and PAZAR_CALISMASI in widget.cget("values"))
+            statuses.set(PAZAR_CALISMASI)
+            next(widget for widget in widgets if isinstance(widget, h.ttk.Button)
+                 and widget.cget("text") == "Kaydet").invoke()
+            app.update()
+            with h.connect() as db:
+                assert db.execute("SELECT tarih,durum,net_dakika,mesai_dakika FROM personel_puantaj").fetchall() == [
+                    ("2026-12-06", PAZAR_CALISMASI, 600, 0)
+                ]
+            cell = next(widget for widget in descendants(window) if isinstance(widget, h.tk.Button)
+                        and widget.cget("text") == PAZAR_CALISMASI)
+            assert cell.cget("bg") == "#EDE1FA"
+            assert not errors, errors
+    finally:
+        app.destroy()
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--desktop" in sys.argv:
+        verify_desktop()
+    else:
+        unittest.main()
