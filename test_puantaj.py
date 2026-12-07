@@ -137,10 +137,10 @@ def verify_desktop():
                 assert db.execute("SELECT tarih,durum,net_dakika,mesai_dakika FROM personel_puantaj").fetchall() == [
                     ("2026-12-06", PAZAR_CALISMASI, 600, 0)
                 ]
+            assert not errors, errors
             cell = next(widget for widget in descendants(window) if isinstance(widget, h.tk.Button)
                         and widget.cget("text") == PAZAR_CALISMASI)
             assert cell.cget("bg") == "#EDE1FA"
-            assert not errors, errors
     finally:
         app.destroy()
 

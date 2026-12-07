@@ -1297,6 +1297,13 @@ class HoytasApp(tk.Tk):
             self.after_cancel(pending)
         self._tab_refresh_job = self.after(180, self._run_tab_refresh)
 
+    def destroy(self):
+        pending = getattr(self, "_tab_refresh_job", None)
+        if pending is not None:
+            self.after_cancel(pending)
+            self._tab_refresh_job = None
+        super().destroy()
+
     def _run_tab_refresh(self):
         self._tab_refresh_job = None
         if getattr(self, "_refreshing_tab_change", False):
@@ -4027,7 +4034,8 @@ class HoytasApp(tk.Tk):
                         label = row[0] if row[0] != "Çalıştı" else minutes(row[5] - row[6])
                         if row[6]:
                             label += f" + {minutes(row[6])}"
-                        bg = "#DCEAFF" if row[6] else colors[row[0]]
+                        if row[0] != PAZAR_CALISMASI:
+                            bg = "#DCEAFF" if row[6] else colors[row[0]]
                     if day in sundays:
                         bg = sunday_cell
                     active = (pid, day) == selected
