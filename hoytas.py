@@ -6336,12 +6336,12 @@ class HoytasApp(tk.Tk):
                 for move_id, tarih, tur, kat, acik, _odeme, tutar in moves:
                     sale = sales_for_pdf.get(linked_beton_sale_id(acik)) if tur == "Borç" else None
                     if sale:
-                        cinsi, m3, fiyat, toplam_pompa, _toplam, _notlar, _durum, santiye, nakliye = sale
+                        cinsi, m3, fiyat, pompa, _toplam, _notlar, _durum, santiye, nakliye = sale
                         quantity = format_m3(m3).translate(str.maketrans(",.", ".,"))
-                        parts = [f"{cinsi} · {quantity} m³", santiye]
+                        parts = [cinsi, f"{quantity} m³", santiye]
                         parts.append(f"{invoice_money(fiyat)} TL/m³" if fiyat else "Fiyat bekliyor")
-                        if toplam_pompa:
-                            parts.append(f"Pompa {invoice_money(toplam_pompa)} TL")
+                        if pompa:
+                            parts.append(f"Pompa {invoice_money(pompa)} TL")
                         if nakliye:
                             parts.append(f"Nakliye {invoice_money(nakliye)} TL")
                         acik = " · ".join(part for part in parts if part)
@@ -6375,8 +6375,9 @@ class HoytasApp(tk.Tk):
                     "SELECT belge_bilgileri FROM fatura WHERE cari_id=? AND durum<>'İptal edildi'", (cari_id,))
                 if any(stored_details(details).get("cari_isleme") for (details,) in invoice_details):
                     cari_summary_rows.extend([
-                        ["Faturalı Kalan Borç", f"{invoiced / 100:,.2f} TL"],
-                        ["Faturaya Bağlanmamış Satış Tutarı", f"{unbilled / 100:,.2f} TL ({unbilled_count} satış)"],
+                        ["Faturalı Kalan Borç", invoice_money(Decimal(invoiced) / 100) + " TL"],
+                        ["Faturaya Bağlanmamış Satış Tutarı",
+                         invoice_money(Decimal(unbilled) / 100) + f" TL ({unbilled_count} satış)"],
                     ])
                 balance_type = (" (Borç)" if balance > 0 else " (Alacak)") if balance else ""
                 cari_summary_rows.append(["Genel Cari Bakiye",
@@ -6635,7 +6636,7 @@ class HoytasApp(tk.Tk):
             story.append(Spacer(1, 10))
             story.extend(Paragraph(escape(line), normal) for line in invoice_footer)
         if cari_summary_rows:
-            story.extend([Spacer(1,12), Paragraph("CARİ HESAP ÖZETİ", title_style), Spacer(1,5)])
+            story.append(Spacer(1,12))
             summary_table=Table(cari_summary_rows,colWidths=[page_width*0.58,page_width*0.42],hAlign="LEFT")
             summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#315C16")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),("ALIGN",(1,1),(1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
             summary_table.setStyle(TableStyle([

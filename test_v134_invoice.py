@@ -42,7 +42,7 @@ def verify():
     pdf = Path(h.ISOLATED_PROFILE_DIR) / "cari.pdf"
     h.HoytasApp.generate_pdf(app, "Cari Hesap Ekstresi", str(pdf), cid)
     report = "\n".join(page.extract_text() for page in PdfReader(pdf).pages)
-    for label in ("Faturalı Kalan Borç", "Faturaya Bağlanmamış Satış Tutarı", "Genel Cari Bakiye", "9,000.00"):
+    for label in ("Faturalı Kalan Borç", "Faturaya Bağlanmamış Satış Tutarı", "Genel Cari Bakiye", "9.000,00 TL (Borç)"):
         assert label in report, (label, report)
 
 
