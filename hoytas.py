@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 148
+APP_VERSION = 149
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -832,6 +832,59 @@ def linked_beton_sale_id(description):
     return int(match.group(1)) if match else None
 
 
+AUDIT_SECTIONS = {
+    "cari": "Cari kartı", "hareket": "Cari hareketi", "beton_satis": "Beton satışı",
+    "cek": "Çek", "stok": "Stok kartı", "stok_hareket": "Stok hareketi",
+    "personel": "Personel", "maas_odeme": "Maaş ödemesi", "santiye": "Şantiye",
+    "fatura": "Satış faturası", "fatura_tahsilat": "Fatura tahsilatı",
+    "gelen_fatura": "Alış faturası", "gelen_fatura_odeme": "Alış faturası ödemesi",
+    "nakit_kasa": "Nakit kasa", "banka_hareket": "Banka hareketi",
+    "personel_puantaj": "Puantaj", "puantaj_onay": "Puantaj onayı",
+    "mastarci_hesap": "Mastarcı hesabı",
+}
+AUDIT_ACTIONS = {"INSERT": "Eklendi", "UPDATE": "Düzenlendi", "DELETE": "Silindi"}
+AUDIT_FIELDS = {
+    "id": "Kayıt no", "cari_id": "Cari", "tarih": "Belge tarihi",
+    "miktar_m3": "Miktar (m³)", "birim_fiyat": "Birim fiyat",
+    "beton_cinsi": "Beton cinsi", "pompa_ucreti": "Pompa ücreti",
+    "mikser_nakliye_ucreti": "Mikser nakliye ücreti", "odeme_durumu": "Ödeme durumu",
+    "santiye_id": "Şantiye no", "cek_no": "Çek no", "aciklama": "Açıklama",
+    "tutar": "Tutar", "toplam": "Toplam", "unvan": "Ünvan",
+}
+
+
+def audit_display_groups(rows):
+    """Match only unambiguous audit entries carrying the concrete sale's explicit link."""
+    entries = []
+    sales = {}
+    for audit_id, timestamp, actor, table, action, record_id, old, new, operation in rows:
+        before, after = stored_details(old), stored_details(new)
+        values = after or before
+        entry = (audit_id, timestamp, actor, table, action, record_id, before, after)
+        entries.append((entry, operation))
+        if table == "beton_satis":
+            key = (operation, timestamp, actor, action, record_id,
+                   values.get("cari_id"), values.get("tarih"))
+            sales.setdefault(key, []).append(audit_id)
+    linked = {}
+    hidden = set()
+    for entry, operation in entries:
+        audit_id, timestamp, actor, table, action, _, before, after = entry
+        if table != "hareket":
+            continue
+        values = after or before
+        sale_id = linked_beton_sale_id(values.get("aciklama"))
+        if sale_id is None or values.get("kategori") != "Satış" or values.get("tur") != "Borç":
+            continue
+        key = (operation, timestamp, actor, action, sale_id,
+               values.get("cari_id"), values.get("tarih"))
+        matches = sales.get(key, ())
+        if len(matches) == 1:
+            linked.setdefault(matches[0], []).append(entry)
+            hidden.add(audit_id)
+    return [(entry, *linked.get(entry[0], ())) for entry, _ in entries if entry[0] not in hidden]
+
+
 def concrete_sale_totals(m3_value, price_value="", pump_value="0", transport_value="0"):
     """M³ is mandatory; an omitted unit price means a zero-value cari sale."""
     miktar = parse_amount(m3_value)
@@ -859,6 +912,30 @@ def format_m3(value):
     except (TypeError, ValueError):
         number = 0.0
     return f"{number:,.3f}".rstrip("0").rstrip(".")
+
+
+def dashboard_attention_rows(db, today, kind):
+    if kind == "Fiyat Bekleyen Beton":
+        return db.execute("""SELECT b.tarih, COALESCE(c.unvan,'—'),
+                COALESCE(NULLIF(s.ad,''),'—'), b.beton_cinsi, b.miktar_m3
+            FROM beton_satis b LEFT JOIN cari c ON c.id=b.cari_id
+            LEFT JOIN santiye s ON s.id=b.santiye_id
+            WHERE b.miktar_m3>0 AND COALESCE(b.birim_fiyat,0)=0
+                AND TRIM(COALESCE(b.odeme_durumu,''))<>'Tahsil Edildi'
+            ORDER BY b.tarih,b.id""").fetchall()
+    cutoff = (today + timedelta(days=7)).isoformat()
+    return db.execute("""SELECT 'Çek', k.vade, COALESCE(c.unvan,k.kesideci_lehtar,'—'),
+                k.cek_no, k.yon, k.tutar
+            FROM cek k LEFT JOIN cari c ON c.id=k.cari_id
+            WHERE k.durum IN ('Bekliyor','Portföyde','Tahsilde')
+                AND date(k.vade)<=?
+            UNION ALL
+            SELECT 'Alış faturası', f.vade, c.unvan, f.belge_no, 'Ödenecek',
+                ROUND(f.genel_toplam-f.odenen,2)
+            FROM gelen_fatura f JOIN cari c ON c.id=f.cari_id
+            WHERE ROUND(f.genel_toplam-f.odenen,2)>0
+                AND date(f.vade)<=?
+            ORDER BY 2,1,3,4""", (cutoff,cutoff)).fetchall()
 
 
 def debt_list_rows(db):
@@ -2326,8 +2403,19 @@ class HoytasApp(tk.Tk):
 
     def _build_dashboard(self):
         ttk.Label(self.dashboard, text="Genel Bakış", font=("Segoe UI", 19, "bold")).pack(anchor="w")
+        actions = ttk.Frame(self.dashboard)
+        actions.pack(fill="x", pady=(8, 4))
+        for label, command in (
+            ("Beton Satışı Gir", self.add_beton),
+            ("Tahsilat Gir", self._dashboard_collect_payment),
+            ("Cari Bul", self._shortcut_cari_search),
+            ("Borç Dökümü", self._export_dashboard_debt),
+        ):
+            ttk.Button(actions, text=label, command=command).pack(side="left", padx=(0, 6))
+        report_actions = [("PDF Raporları", self.pdf_menu), ("Excel Raporu", self.export_excel)]
         if os.name == "nt":
-            ttk.Button(self.dashboard, text="Yazdır", command=self._print_dashboard).pack(anchor="w")
+            report_actions.append(("Genel Bakışı Yazdır", self._print_dashboard))
+        self._action_menu(actions, "Dökümler", report_actions).pack(side="left")
         self.dashboard_dates = ("0001-01-01", "9999-12-31")
         self.dashboard_period = tk.StringVar(value="Tüm zamanlar")
         filters = ttk.Frame(self.dashboard)
@@ -2343,7 +2431,7 @@ class HoytasApp(tk.Tk):
         for column in range(3):
             self.metrics.columnconfigure(column, weight=1)
         for index, (key, label) in enumerate([
-            ("cari", "Cari kayıt"), ("gelir", "Toplam gelir"), ("gider", "Toplam gider"),
+            ("bugun_m3", "Bugünkü beton"), ("gelir", "Dönem geliri"), ("gider", "Dönem gideri"),
             ("cek", "Bekleyen çek"), ("stok", "Stok kalemi"), ("acik_borc", "Açık cari borcu"),
         ]):
             card = ttk.LabelFrame(self.metrics, text=label, padding=10, style="Metric.TLabelframe")
@@ -2351,10 +2439,80 @@ class HoytasApp(tk.Tk):
             val = ttk.Label(card, text="—", style="Metric.TLabel")
             val.pack(anchor="w")
             self.metric_labels[key] = val
-        self.debt_alert_label = ttk.Label(self.dashboard, text="", foreground="#A32626", font=("Segoe UI", 10, "bold"), wraplength=980, justify="left")
-        self.debt_alert_label.pack(anchor="w", pady=(12, 4))
+        attention = ttk.Frame(self.dashboard)
+        attention.pack(fill="x", pady=(10, 4))
+        self.dashboard_attention = {}
+        for kind in ("Vade Takibi", "Fiyat Bekleyen Beton"):
+            button = ttk.Button(attention, text=kind, command=lambda name=kind: self._show_dashboard_attention(name))
+            button.pack(side="left", padx=(0, 6))
+            self.dashboard_attention[kind] = button
+        self.debt_alert_label = ttk.Label(self.dashboard, font=("Segoe UI", 10))
+        self.debt_alert_label.pack(anchor="w", pady=(8, 4))
         self.dashboard.bind("<Configure>", lambda event: self.debt_alert_label.configure(
             wraplength=max(event.width - 36, 1)))
+
+    def _dashboard_collect_payment(self):
+        with connect() as db:
+            customers = dict(db.execute("SELECT id,unvan FROM cari ORDER BY unvan"))
+        if not customers:
+            return messagebox.showinfo("Tahsilat", "Önce bir cari hesap ekleyin.", parent=self)
+        options = [f"{customer_id} - {name}" for customer_id, name in customers.items()]
+        selected = self.prompt("Tahsilat Alınacak Cari", [("cari", "Cari bul", "combo_search", options)])
+        if selected is None:
+            return
+        try:
+            with connect() as db:
+                customer_id = resolve_customer_id(db, selected["cari"], allowed_types=None)
+                customer = db.execute("SELECT id,unvan FROM cari WHERE id=?", (customer_id,)).fetchone()
+        except ValueError as exc:
+            return messagebox.showwarning("Cari seçin", str(exc), parent=self)
+        if customer:
+            self.cari_tahsilat(customer)
+
+    def _export_dashboard_debt(self):
+        self._open_module(self.borc_takip_tab)
+        self.refresh_borc_takip()
+        self._export_debt_list()
+
+    def _show_dashboard_attention(self, kind):
+        today = date.today()
+        with connect() as db:
+            records = dashboard_attention_rows(db, today, kind)
+        win = tk.Toplevel(self)
+        win.title(f"HOYTAŞ | {kind}")
+        win.geometry("790x420")
+        win.transient(self)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=kind, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        if kind == "Fiyat Bekleyen Beton":
+            headers = ("Tarih", "Cari", "Şantiye", "Beton", "Miktar")
+            rows = [(display_date(day), customer, site, concrete, format_m3(quantity).translate(str.maketrans(",.", ".,")) + " m³")
+                    for day, customer, site, concrete, quantity in records]
+            target = self.beton_tab
+        else:
+            headers = ("Bölüm", "Vade", "Cari / Taraf", "Belge No", "Yön", "Tutar (TL)", "Durum")
+            rows = [(section, display_date(due), customer, number, direction, invoice_money(amount),
+                     "Gecikti" if due < today.isoformat() else "Bugün" if due == today.isoformat() else "Yaklaşıyor")
+                    for section, due, customer, number, direction, amount in records]
+            target = None
+        if target is not None:
+            ttk.Button(frame, text="Beton Satışlarını Aç",
+                       command=lambda: (self._open_module(target), win.destroy())).pack(anchor="w", pady=4)
+        else:
+            links = ttk.Frame(frame)
+            links.pack(fill="x", pady=4)
+            for label, page in (("Çekleri Aç", self.cek_tab), ("Alış Faturalarını Aç", self.gelen_fatura_tab)):
+                ttk.Button(links, text=label,
+                           command=lambda tab=page: (self._open_module(tab), win.destroy())).pack(side="left", padx=(0, 6))
+        cols = tuple(f"c{i}" for i in range(len(headers)))
+        tree = self._tree(frame, cols, headers, tuple(150 if i in (1, 2) else 90
+                          for i in range(len(cols))), show_id=True, print_button=False)
+        for binding in ("<Double-1>", "<Button-3>", "<Control-Button-1>"):
+            tree.unbind(binding)
+        self.fill_tree(tree, rows)
+        if not rows:
+            ttk.Label(frame, text="Gösterilecek kayıt yok.").pack(anchor="w", pady=5)
 
     def _tree(self, parent, columns, headings, widths=None, *, show_id=True, search_label="Listede Ara:", print_button=True, print_title=None):
         searchbar = ttk.Frame(parent)
@@ -2622,6 +2780,9 @@ class HoytasApp(tk.Tk):
         ]
         if sales:
             metrics.append(("Toplam Beton", f"{format_m3(total_m3)} m³"))
+        last_activity = max((row[1] for row in (*moves, *sales)), default="")
+        if last_activity:
+            metrics.append(("Son Hareket", display_date(last_activity)))
         for column, (label, value) in enumerate(metrics):
             summary.columnconfigure(column, weight=1, uniform="cari")
             metric = ttk.Frame(summary, padding=(10, 6), style="CariSummary.TFrame")
@@ -4840,29 +5001,158 @@ class HoytasApp(tk.Tk):
     def show_audit_log(self):
         if getattr(self, "current_user", {}).get("role") != "Yönetici":
             return messagebox.showwarning("Yetki gerekli", "İşlem geçmişini yalnızca yönetici görüntüleyebilir.", parent=self)
-        win=tk.Toplevel(self); win.title("HOYTAŞ | İşlem Geçmişi"); win.geometry("1120x560"); win.transient(self)
-        frm=ttk.Frame(win,padding=14); frm.pack(fill="both",expand=True)
-        ttk.Label(frm,text="Kayıt ve İşlem Denetim Geçmişi",font=("Segoe UI",15,"bold")).pack(anchor="w")
-        ttk.Label(frm,text="Cari, çek, beton satışı, fatura, kasa, banka, stok ve personel kayıtlarındaki ekleme/değiştirme/silme işlemleri listelenir. Şifreler bu kayda alınmaz.",wraplength=1050).pack(anchor="w",pady=(4,10))
-        bar=ttk.Frame(frm); bar.pack(fill="x",pady=(0,6))
-        ttk.Label(bar,text="Ara:").pack(side="left")
-        q=tk.StringVar(); ttk.Entry(bar,textvariable=q,width=38).pack(side="left",padx=6)
-        cols=("tarih","kullanici","tablo","islem","kayit","detay")
-        tree=ttk.Treeview(frm,columns=cols,show="headings")
-        for col,label,width in [("tarih","Tarih / Saat",150),("kullanici","Kullanıcı",130),("tablo","Bölüm",130),("islem","İşlem",90),("kayit","Kayıt ID",75),("detay","Değişiklik Özeti",500)]:
-            tree.heading(col,text=label); tree.column(col,width=width,anchor="w")
-        tree.pack(fill="both",expand=True)
-        def reload_rows(*_):
+        win = tk.Toplevel(self)
+        win.title("HOYTAŞ | İşlem Geçmişi")
+        win.geometry(f"{min(1100, win.winfo_screenwidth() - 48)}x560")
+        win.transient(self)
+        frm = ttk.Frame(win, padding=14)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text="İşlem Geçmişi", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        bar = ttk.Frame(frm)
+        bar.pack(fill="x", pady=8)
+        ttk.Label(bar, text="Ara").pack(side="left")
+        query = tk.StringVar(master=win)
+        ttk.Entry(bar, textvariable=query, width=29).pack(side="left", padx=6)
+        action = tk.StringVar(master=win, value="Tüm işlemler")
+        ttk.Combobox(bar, textvariable=action, values=("Tüm işlemler", *AUDIT_ACTIONS.values()),
+                     state="readonly", width=14).pack(side="left")
+        ttk.Button(bar, text="Yenile", command=lambda: reload_rows()).pack(side="right")
+        ttk.Button(bar, text="Ayrıntı", command=lambda: show_details()).pack(side="right", padx=6)
+
+        grid = ttk.Frame(frm)
+        grid.pack(fill="both", expand=True)
+        grid.columnconfigure(0, weight=1)
+        grid.rowconfigure(0, weight=1)
+        columns = ("when", "actor", "section", "action", "customer", "summary")
+        tree = ttk.Treeview(grid, columns=columns, show="headings", selectmode="browse")
+        for col, label, width in zip(columns,
+                ("Kayıt zamanı", "Kullanıcı", "Bölüm", "İşlem", "Cari", "Özet"),
+                (140, 115, 120, 90, 160, 325)):
+            tree.heading(col, text=label)
+            tree.column(col, width=width, minwidth=width, anchor="w")
+        tree.tag_configure("alternate", background="#F4F8EF")
+        for orient, row, column, sticky in (("vertical", 0, 1, "ns"), ("horizontal", 1, 0, "ew")):
+            axis = "y" if orient == "vertical" else "x"
+            scroll = ttk.Scrollbar(grid, orient=orient, command=getattr(tree, axis + "view"))
+            tree.configure(**{axis + "scrollcommand": scroll.set})
+            scroll.grid(row=row, column=column, sticky=sticky)
+        tree.grid(row=0, column=0, sticky="nsew")
+        status = ttk.Label(frm)
+        status.pack(anchor="w", pady=(7, 0))
+
+        groups = {}
+        customers = {}
+
+        def customer_name(table, values, record_id):
+            if table == "cari":
+                return values.get("unvan") or customers.get(record_id, f"Cari #{record_id}")
+            customer_id = values.get("cari_id")
+            return customers.get(customer_id, f"Cari #{customer_id}") if customer_id else ""
+
+        def field_value(table, field, value):
+            if value is None or value == "":
+                return "—"
+            if field == "cari_id":
+                return customer_name(table, {"cari_id": value}, None)
+            if field == "tarih":
+                return display_date(value)
+            if field in ("tutar", "toplam", "birim_fiyat", "pompa_ucreti", "mikser_nakliye_ucreti"):
+                try:
+                    number = safe_float(value)
+                except ValueError:
+                    return str(value)
+                return f"{number:,.2f}".translate(str.maketrans(",.", ".,")) + " TL"
+            return str(value)
+
+        def show_details():
+            selection = tree.selection()
+            if not selection:
+                return
+            detail = tk.Toplevel(win)
+            detail.title("HOYTAŞ | İşlem Ayrıntısı")
+            detail.transient(win)
+            detail.geometry("650x460")
+            content = tk.Text(detail, wrap="word", padx=14, pady=10, font=("Segoe UI", 10))
+            scroll = ttk.Scrollbar(detail, command=content.yview)
+            content.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            content.pack(fill="both", expand=True)
+            for _, timestamp, actor, table, change, record_id, before, after in groups[selection[0]]:
+                content.insert("end", f"{AUDIT_SECTIONS.get(table, table)} · {AUDIT_ACTIONS[change]}"
+                               f" · Kayıt no {record_id}\n{display_date(timestamp)} {timestamp[11:]} · {actor}\n")
+                for field in dict.fromkeys((*before, *after)):
+                    if field == "id" or (change == "UPDATE" and before.get(field) == after.get(field)):
+                        continue
+                    label = AUDIT_FIELDS.get(field, field.replace("_", " ").capitalize())
+                    if change == "UPDATE":
+                        value = (f"{field_value(table, field, before.get(field))} → "
+                                 f"{field_value(table, field, after.get(field))}")
+                    else:
+                        value = field_value(table, field, (after or before).get(field))
+                    content.insert("end", f"{label}   {value}\n")
+                content.insert("end", "\n")
+            content.configure(state="disabled")
+
+        def display_rows(*_):
             tree.delete(*tree.get_children())
-            term=q.get().strip().casefold()
-            with connect() as c:
-                rows=c.execute("SELECT changed_at,actor,table_name,action,record_id,COALESCE(old_values,''),COALESCE(new_values,'') FROM audit_log ORDER BY id DESC LIMIT 1000").fetchall()
-            for r in rows:
-                detail=(r[5]+(" -> " if r[5] and r[6] else "")+r[6]).replace("\n"," ")
-                vals=(r[0],r[1],r[2],r[3],r[4],detail)
-                if not term or term in " ".join(map(str,vals)).casefold(): tree.insert("","end",values=vals)
-        q.trace_add("write",reload_rows); reload_rows()
-        ttk.Label(frm,text="Son 1.000 işlem gösterilir. Denetim kayıtları normal kullanıcı ekranlarından silinemez.",foreground="#66736B").pack(anchor="w",pady=(7,0))
+            term = normalize_search_text(query.get())
+            count = 0
+            for key, group in groups.items():
+                _, timestamp, actor, table, change, record_id, before, after = group[0]
+                label = AUDIT_ACTIONS[change]
+                if action.get() not in ("Tüm işlemler", label):
+                    continue
+                values = after or before
+                customer = customer_name(table, values, record_id)
+                if table == "beton_satis":
+                    summary = " · ".join(str(item) for item in (
+                        display_date(values.get("tarih")), values.get("beton_cinsi"),
+                        f"{format_m3(values['miktar_m3'])} m³" if "miktar_m3" in values else "",
+                        field_value(table, "toplam", values.get("toplam")),
+                        "Cari hareketi bağlı" if len(group) > 1 else "",
+                    ) if item)
+                else:
+                    summary = " · ".join(str(item) for item in (
+                        display_date(values.get("tarih")), values.get("kategori") or values.get("belge_no"),
+                        values.get("aciklama") or values.get("mastarci")
+                        or values.get("ad") or values.get("cek_no"),
+                        field_value(table, "tutar", values["tutar"]) if "tutar" in values else "",
+                    ) if item)
+                shown = (f"{display_date(timestamp)} {timestamp[11:]}", actor,
+                         AUDIT_SECTIONS.get(table, table), label, customer or "—",
+                         " ".join(summary.split()) or "Ayrıntıda görüntüle")
+                searchable = [*shown]
+                for _, _, _, source_table, _, source_id, old, new in group:
+                    searchable.extend((source_id, old, new, customer_name(source_table, old, source_id),
+                                       customer_name(source_table, new, source_id)))
+                if term and term not in normalize_search_text(" ".join(map(str, searchable))):
+                    continue
+                tree.insert("", "end", iid=key, values=shown, tags=("alternate",) if count % 2 else ())
+                count += 1
+            status.configure(text=f"{count} işlem gösteriliyor · Son 1.000 geçmiş kaydı içinde")
+
+        def reload_rows():
+            try:
+                with connect() as c:
+                    rows = c.execute("""SELECT a.id,a.changed_at,a.actor,a.table_name,a.action,a.record_id,
+                        a.old_values,a.new_values,o.operation_id
+                        FROM audit_log a LEFT JOIN operation_audit o ON o.audit_id=a.id
+                        ORDER BY a.id DESC LIMIT 1000""").fetchall()
+                    names = c.execute("SELECT id,unvan FROM cari").fetchall()
+            except sqlite3.Error as exc:
+                messagebox.showerror("İşlem Geçmişi", f"Kayıtlar okunamadı.\n{exc}", parent=win)
+                return
+            customers.clear()
+            customers.update(names)
+            groups.clear()
+            groups.update((str(group[0][0]), group) for group in audit_display_groups(rows))
+            display_rows()
+
+        query.trace_add("write", display_rows)
+        action.trace_add("write", display_rows)
+        tree.bind("<Double-1>", lambda event: show_details() if tree.identify_row(event.y) else None)
+        tree.bind("<Return>", lambda _event: show_details())
+        reload_rows()
 
     def manage_users(self):
         if getattr(self, "current_user", {}).get("role") != "Yönetici":
@@ -5776,8 +6066,12 @@ class HoytasApp(tk.Tk):
         self.refresh_dashboard()
 
     def refresh_dashboard(self):
+        today = date.today()
         with connect() as c:
-            cari = c.execute("SELECT COUNT(*) FROM cari").fetchone()[0]
+            today_m3 = c.execute("SELECT COALESCE(SUM(miktar_m3),0) FROM beton_satis WHERE tarih=?",
+                                (today.isoformat(),)).fetchone()[0]
+            due = dashboard_attention_rows(c, today, "Vade Takibi")
+            pending = dashboard_attention_rows(c, today, "Fiyat Bekleyen Beton")
             gelir, gider = c.execute("""SELECT
                 COALESCE(SUM(CASE WHEN tur='Gelir' THEN tutar END),0),
                 COALESCE(SUM(CASE WHEN tur='Gider' THEN tutar END),0)
@@ -5788,14 +6082,16 @@ class HoytasApp(tk.Tk):
             debt_rows = c.execute("SELECT cari_id,bakiye,toplam_alacak FROM cari_bakiye WHERE bakiye>0.005").fetchall()
             acik_borc = sum(safe_float(r[1]) for r in debt_rows)
             odemesiz = sum(1 for r in debt_rows if safe_float(r[2]) <= 0)
-        self.metric_labels["cari"].config(text=str(cari))
-        self.metric_labels["gelir"].config(text=f"{gelir:,.2f} TL")
-        self.metric_labels["gider"].config(text=f"{gider:,.2f} TL")
-        self.metric_labels["cek"].config(text=f"{cek:,.2f} TL")
+        self.metric_labels["bugun_m3"].config(text=format_m3(today_m3).translate(str.maketrans(",.", ".,")) + " m³")
+        self.dashboard_attention["Vade Takibi"].configure(text=f"Vade Takibi ({len(due)})")
+        self.dashboard_attention["Fiyat Bekleyen Beton"].configure(text=f"Fiyat Bekleyen Beton ({len(pending)})")
+        self.metric_labels["gelir"].config(text=f"{invoice_money(gelir)} TL")
+        self.metric_labels["gider"].config(text=f"{invoice_money(gider)} TL")
+        self.metric_labels["cek"].config(text=f"{invoice_money(cek)} TL")
         self.metric_labels["stok"].config(text=str(stok))
-        self.metric_labels["acik_borc"].config(text=f"{acik_borc:,.2f} TL")
+        self.metric_labels["acik_borc"].config(text=f"{invoice_money(acik_borc)} TL")
         if hasattr(self, "debt_alert_label"):
-            self.debt_alert_label.config(text=f"Açık borçlu cari: {len(debt_rows)}. Alacak kaydı olmayan: {odemesiz}. Toplam açık cari bakiyesi: {acik_borc:,.2f} TL. Cari Hesaplar sekmesinde kırmızı/turuncu uyarılarla işaretlenir.")
+            self.debt_alert_label.config(text=f"{len(debt_rows)} açık borçlu cari · {odemesiz} alacak kaydı olmayan cari")
 
     def _refresh_selected_module(self):
         page = self.tabs.select()
@@ -5949,7 +6245,7 @@ class HoytasApp(tk.Tk):
             rightMargin=28,leftMargin=28,topMargin=30,bottomMargin=30,
             title=f"HOYTAŞ - {report_type}", author="HOYTAŞ Hazır Beton", subject="Finans ve İşletme Yönetimi Raporu", pageCompression=1)
         styles=getSampleStyleSheet()
-        title_style=ParagraphStyle("HoytasTitle",parent=styles["Title"],fontName=font_name,textColor=colors.HexColor("#76ad42"),alignment=TA_CENTER)
+        title_style=ParagraphStyle("HoytasTitle",parent=styles["Title"],fontName=font_name,textColor=colors.HexColor("#174D30"),alignment=TA_CENTER)
         cari_title_style=ParagraphStyle("HoytasCariTitle",parent=styles["Title"],fontName=font_name,fontSize=14,textColor=colors.HexColor("#30363b"),alignment=TA_CENTER)
         normal=ParagraphStyle("HoytasNormal",parent=styles["BodyText"],fontName=font_name,fontSize=8,leading=10)
         logo_path=os.path.join(APP_DIR, "hoytas_logo.png")
@@ -5965,12 +6261,7 @@ class HoytasApp(tk.Tk):
             logo.hAlign="CENTER"
             story.extend([logo, Spacer(1,4)])
         if report_type == "Cari Hesap Ekstresi":
-            story.extend([
-                Paragraph("HOYTAŞ HAZIR BETON", title_style),
-                Paragraph("FİNANS VE İŞLETME YÖNETİMİ", normal),
-                Paragraph("Rapor Tarihi: "+datetime.now().strftime("%d.%m.%Y %H:%M"),normal),
-                Spacer(1,8)
-            ])
+            story.extend([Paragraph("HOYTAŞ HAZIR BETON", title_style), Spacer(1, 4)])
         elif report_type != "Fatura Taslağı PDF":
             story.extend([Paragraph("HOYTAŞ HAZIR BETON - Finans ve İşletme Yönetimi",title_style),
                           Paragraph(escape(report_type), title_style), Spacer(1,8),
@@ -6020,45 +6311,62 @@ class HoytasApp(tk.Tk):
                 moves=c.execute("SELECT id,tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC",(cari_id,)).fetchall()
                 first_date=display_date(moves[0][1]) if moves else "-"
                 last_date=display_date(moves[-1][1]) if moves else "-"
-                story.append(Paragraph("CARİ HESAP EKSTRESİ",cari_title_style))
-                story.append(Spacer(1,9))
-                info_data=[
-                    [Paragraph(f"<b>Cari Ünvanı:</b> {escape(cari[0])}",normal), Paragraph(f"<b>Başlangıç Tarihi:</b> {first_date}",normal)],
-                    [Paragraph(f"<b>Telefon:</b> {escape(cari[1] or '-')}",normal), Paragraph(f"<b>Bitiş Tarihi:</b> {last_date}",normal)],
-                    [Paragraph(f"<b>Vergi No:</b> {escape(cari[2] or '-')}",normal), Paragraph(f"<b>Rapor Dönemi:</b> {first_date} - {last_date}",normal)]]
-                info=Table(info_data,colWidths=[300,220])
+                story.append(Paragraph("Cari Hesap Ekstresi", cari_title_style))
+                story.append(Spacer(1, 8))
+                info_data = [
+                    [Paragraph(f"<b>Cari:</b> {escape(cari[0])}", normal),
+                     Paragraph(f"<b>Cari No:</b> {cari_id}", normal)],
+                    [Paragraph(f"<b>Döküm Dönemi:</b> {first_date} – {last_date}", normal),
+                     Paragraph(f"<b>Telefon:</b> {escape(cari[1] or '—')}", normal)],
+                ]
+                if cari[2]:
+                    info_data.append([Paragraph(f"<b>Vergi No:</b> {escape(cari[2])}", normal), ""])
+                info = Table(info_data, colWidths=[340, 180], hAlign="LEFT")
                 info.setStyle(TableStyle([
-                    ('BACKGROUND',(0,0),(-1,-1),colors.HexColor("#F2F7EF")),
-                    ('BOX',(0,0),(-1,-1),0.8,colors.HexColor("#78A943")),
-                    ('INNERGRID',(0,0),(-1,-1),0.35,colors.HexColor("#D8E6CD")),
-                    ('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),7),
-                    ('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),6),
-                    ('BOTTOMPADDING',(0,0),(-1,-1),6)]))
-                story.extend([info,Spacer(1,10)])
-                rows=[["Tarih","Fiş No","İşlem Türü","Belge No","Açıklama","Borç (TL)","Alacak (TL)","Bakiye (TL)"]]
+                    ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#F4F8EF")),
+                    ("LINEABOVE", (0,0), (-1,0), 1, colors.HexColor("#56BA00")),
+                    ("VALIGN", (0,0), (-1,-1), "TOP"),
+                    ("TOPPADDING", (0,0), (-1,-1), 6),
+                    ("BOTTOMPADDING", (0,0), (-1,-1), 6),
+                ]))
+                story.extend([info, Spacer(1, 10)])
+                rows = [["Tarih", "Açıklama", "Borç (TL)", "Alacak (TL)", "Bakiye (TL)"]]
                 sales_for_pdf = {r[0]: r[1:] for r in c.execute("SELECT b.id,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.aciklama,''),COALESCE(b.odeme_durumu,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=?", (cari_id,)).fetchall()}
-                bal=0.0
-                for move_id,tarih,tur,kat,acik,odeme,tutar in moves:
-                    import re
-                    sale_match = re.search(r"(?:\[SATIŞ:(\d+)\]|Beton satış #?(\d+))", acik, re.IGNORECASE)
-                    if sale_match and tur == "Borç":
-                        sid = int(sale_match.group(1) or sale_match.group(2)); sale=sales_for_pdf.get(sid)
-                        if sale:
-                            cinsi,m3,fiyat,pompa,toplam_satis,notlar,durum,santiye,nakliye=sale
-                            acik=format_beton_aciklama(cinsi,m3,fiyat,pompa,toplam_satis,santiye,notlar,durum,nakliye)
-                    bal += tutar if tur=="Borç" else -tutar
-                    balance_label=f"{abs(bal):,.2f} ({'B' if bal>=0 else 'A'})"
-                    rows.append([display_date(tarih),f"{move_id:07d}",kat,"",Paragraph(escape(acik),normal),f"{tutar:,.2f}" if tur=="Borç" else "",f"{tutar:,.2f}" if tur=="Alacak" else "",balance_label])
-                total_debit=sum(r[6] for r in moves if r[2]=='Borç'); total_credit=sum(r[6] for r in moves if r[2]=='Alacak')
-                rows.append(["","","","","Rapor Toplamı",f"{total_debit:,.2f}",f"{total_credit:,.2f}",f"{abs(bal):,.2f} ({'B' if bal>=0 else 'A'})"])
+                total_debit = total_credit = 0
+                for move_id, tarih, tur, kat, acik, _odeme, tutar in moves:
+                    sale = sales_for_pdf.get(linked_beton_sale_id(acik)) if tur == "Borç" else None
+                    if sale:
+                        cinsi, m3, fiyat, toplam_pompa, _toplam, _notlar, _durum, santiye, nakliye = sale
+                        quantity = format_m3(m3).translate(str.maketrans(",.", ".,"))
+                        parts = [f"{cinsi} · {quantity} m³", santiye]
+                        parts.append(f"{invoice_money(fiyat)} TL/m³" if fiyat else "Fiyat bekliyor")
+                        if toplam_pompa:
+                            parts.append(f"Pompa {invoice_money(toplam_pompa)} TL")
+                        if nakliye:
+                            parts.append(f"Nakliye {invoice_money(nakliye)} TL")
+                        acik = " · ".join(part for part in parts if part)
+                    amount = cents(tutar)
+                    debit = amount if tur == "Borç" else 0
+                    credit = amount if tur == "Alacak" else 0
+                    total_debit += debit
+                    total_credit += credit
+                    balance = total_debit - total_credit
+                    balance_label = invoice_money(Decimal(abs(balance)) / 100)
+                    if balance:
+                        balance_label += " (B)" if balance > 0 else " (A)"
+                    description = f"{kat} · {acik}" if kat and acik else kat or acik
+                    rows.append([display_date(tarih), f"{description}\nFiş No {move_id}",
+                                 invoice_money(Decimal(debit) / 100) if debit else "",
+                                 invoice_money(Decimal(credit) / 100) if credit else "",
+                                 balance_label])
+                balance = total_debit - total_credit
                 total_collected=c.execute("SELECT COALESCE(SUM(tutar),0) FROM hareket WHERE cari_id=? AND tur='Alacak' AND kategori NOT IN ('Fatura Farkı','Fatura') AND (kategori LIKE '%Tahsilat%' OR aciklama LIKE '%tahsilat%')",(cari_id,)).fetchone()[0]
                 invoiced, unbilled_count, unbilled = customer_invoice_totals(c, cari_id)
                 cari_summary_rows=[
                     ["CARİ HESAP ÖZETİ", "TOPLAM"],
-                    ["Toplam Borç", f"{total_debit:,.2f} TL"],
-                    ["Toplam Alacak", f"{total_credit:,.2f} TL"],
-                    ["Toplam Tahsilat", f"{total_collected:,.2f} TL"],
-                    ["Genel Cari Bakiye", f"{abs(bal):,.2f} TL ({'Borç' if bal>=0 else 'Alacak'})"],
+                    ["Toplam Borç", invoice_money(Decimal(total_debit) / 100) + " TL"],
+                    ["Toplam Alacak", invoice_money(Decimal(total_credit) / 100) + " TL"],
+                    ["Toplam Tahsilat", invoice_money(total_collected) + " TL"],
                 ]
                 if sales_for_pdf:
                     m3 = sum(safe_float(sale[1] or 0) for sale in sales_for_pdf.values())
@@ -6070,6 +6378,9 @@ class HoytasApp(tk.Tk):
                         ["Faturalı Kalan Borç", f"{invoiced / 100:,.2f} TL"],
                         ["Faturaya Bağlanmamış Satış Tutarı", f"{unbilled / 100:,.2f} TL ({unbilled_count} satış)"],
                     ])
+                balance_type = (" (Borç)" if balance > 0 else " (Alacak)") if balance else ""
+                cari_summary_rows.append(["Genel Cari Bakiye",
+                                          invoice_money(Decimal(abs(balance)) / 100) + " TL" + balance_type])
             elif report_type=="Cari Beton Satış Dökümü":
                 cari=c.execute("SELECT unvan,telefon,vergi_no FROM cari WHERE id=?",(cari_id,)).fetchone()
                 if not cari: raise ValueError("Cari hesap bulunamadı.")
@@ -6261,12 +6572,15 @@ class HoytasApp(tk.Tk):
         for row_index, row in enumerate(rows):
             row_style = invoice_header if row_index == 0 else normal
             wrapped=[]
-            for cell in row:
+            for column, cell in enumerate(row):
                 if isinstance(cell, RLParagraph):
                     wrapped.append(cell)
                 elif isinstance(cell, str):
                     safe = escape(cell).replace("\n", "<br/>")
-                    wrapped.append(RLParagraph(safe, row_style))
+                    style = row_style
+                    if report_type == "Cari Hesap Ekstresi" and column >= 2:
+                        style = ParagraphStyle("StatementAmount", parent=row_style, alignment=TA_RIGHT)
+                    wrapped.append(RLParagraph(safe, style))
                 else:
                     wrapped.append(cell)
             wrapped_rows.append(wrapped)
@@ -6274,7 +6588,7 @@ class HoytasApp(tk.Tk):
         # Her rapor türüne uygun sütun genişlikleri: tarih/tür gibi kısa alanlar
         # açıklama ve cari unvanı gibi uzun alanları ezmesin.
         width_ratios = {
-            "Cari Hesap Ekstresi": [0.87, 0.68, 0.78, 0.57, 2.05, 0.92, 0.92, 1.05],
+            "Cari Hesap Ekstresi": [1.0, 3.45, 1.2, 1.2, 1.4],
             "Gelir-Gider Raporu": [0.78, 0.72, 0.95, 1.55, 2.20, 0.90, 1.00],
             "Çek Listesi": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
             "Alınan Çekler Dökümü": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
@@ -6297,9 +6611,9 @@ class HoytasApp(tk.Tk):
         # Başlık satırı yalnızca ilk sayfada görünür; her sayfada tarih/tür satırı
         # tekrar etmez ve tablo sütunları sayfa genişliğinin dışına taşmaz.
         table=Table(wrapped_rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT", splitByRow=1)
-        header_bg=colors.HexColor("#315C16") if report_type=="Cari Hesap Ekstresi" else colors.HexColor("#315C16")
+        header_bg=colors.HexColor("#174D30")
         header_fg=colors.white
-        alternate=colors.HexColor("#F4F8EF") if report_type=="Cari Hesap Ekstresi" else colors.HexColor("#f2f5f8")
+        alternate=colors.HexColor("#F4F8EF")
         body_backgrounds = [None, colors.Color(244 / 255, 248 / 255, 239 / 255, alpha=0.35)] if cari_watermark else [colors.white, alternate]
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),header_bg),("TEXTCOLOR",(0,0),(-1,0),header_fg),
             ("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),
@@ -6324,6 +6638,10 @@ class HoytasApp(tk.Tk):
             story.extend([Spacer(1,12), Paragraph("CARİ HESAP ÖZETİ", title_style), Spacer(1,5)])
             summary_table=Table(cari_summary_rows,colWidths=[page_width*0.58,page_width*0.42],hAlign="LEFT")
             summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#315C16")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),("ALIGN",(1,1),(1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+            summary_table.setStyle(TableStyle([
+                ("BACKGROUND", (0,-1), (-1,-1), colors.HexColor("#DEF2C4")),
+                ("TEXTCOLOR", (0,-1), (-1,-1), colors.HexColor("#174D30")),
+            ]))
             story.append(summary_table)
         if beton_summary_rows:
             story.extend([Spacer(1,12), Paragraph("BETON M³ ÖZETİ", title_style), Spacer(1,5)])

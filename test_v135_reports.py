@@ -31,6 +31,18 @@ def verify():
     full = read(general, customer)
     assert "Genel Cari Bakiye" in full and "Faturalı Kalan Borç" in full and "15 m³" in full
     assert "Faturalı Kalan Borç" not in read(general, plain)
+    with h.connect() as db:
+        db.executemany("""INSERT INTO hareket(tarih,cari_id,tur,kategori,tutar)
+            VALUES(?,?,?,?,?)""", (
+            ("2026-12-09", plain, "Alacak", "Tahsilat", 50000),
+            ("2026-12-10", plain, "Borç", "Satış", 108000),
+            ("2026-12-10", plain, "Borç", "Satış", 137250),
+        ))
+    statement = read(general, plain)
+    assert all(value in statement for value in (
+        "Cari No", "Döküm Dönemi", "50.000,00 (A)", "58.000,00 (B)",
+        "195.250,00 (B)", "245.250,00 TL", "195.250,00 TL (Borç)",
+    )), statement
     billed_pdf = read(billed, customer)
     assert all(value in billed_pdf for value in ("DÖNEM-1", "DÖNEM-2", "10.000,00", "2.000,00"))
     assert "C35" not in billed_pdf
