@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 62
-APP_VERSION = 149
+APP_VERSION = 150
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -143,6 +143,23 @@ def prepare_cari_excel_print_layout(workbook, logo_path):
             ext=XDRPositiveSize2D(pixels_to_EMU(image_width), pixels_to_EMU(image_height)),
         )
         sheet.add_image(watermark)
+
+
+def workspace_window(parent):
+    """Open a resizable work window at screen size, with native maximize on Windows."""
+    window = tk.Toplevel(parent)
+
+    def maximize():
+        if not window.winfo_exists():
+            return
+        try:
+            window.state("zoomed")
+        except tk.TclError:
+            window.geometry(f"{window.winfo_screenwidth()}x{window.winfo_screenheight()}+0+0")
+            window.attributes("-zoomed", True)
+
+    window.after_idle(maximize)
+    return window
 
 
 def open_pdf_in_viewer(path, *, print_dialog=False):
@@ -914,6 +931,45 @@ def format_m3(value):
     return f"{number:,.3f}".rstrip("0").rstrip(".")
 
 
+def payment_receipt(db, source, record_id):
+    """Read one canonical payment. Mirrored cash, bank and income rows never issue a second receipt."""
+    if source == "invoice":
+        row = db.execute("""SELECT p.tarih,c.unvan,p.tutar,p.yontem,p.aciklama,f.belge_no,f.cari_id
+            FROM gelen_fatura_odeme p JOIN gelen_fatura f ON f.id=p.fatura_id
+            JOIN cari c ON c.id=f.cari_id WHERE p.id=?""", (record_id,)).fetchone()
+        title, prefix = "Ödeme Makbuzu", "ODM-F"
+        extra = [("Alış faturası", row[5])] if row and row[5] else []
+    elif source == "movement":
+        row = db.execute("""SELECT h.tarih,c.unvan,h.tutar,h.odeme_yontemi,h.aciklama,h.kategori,h.cari_id
+            FROM hareket h JOIN cari c ON c.id=h.cari_id
+            WHERE h.id=? AND h.tur='Alacak' AND h.kategori IN ('Tahsilat','Tedarikçi Ödemesi')""",
+            (record_id,)).fetchone()
+        collection = row and row[5] == "Tahsilat"
+        title, prefix = ("Tahsilat Makbuzu", "THS") if collection else ("Ödeme Makbuzu", "ODM")
+        extra = []
+        if collection:
+            # The journal links exact entries from the same write. Older records may lack a link.
+            linked = db.execute("""SELECT f.belge_no, k.cek_no, k.vade, k.banka
+                FROM audit_log a JOIN operation_audit o ON o.audit_id=a.id
+                JOIN operation_audit related ON related.operation_id=o.operation_id
+                JOIN audit_log r ON r.id=related.audit_id AND r.action='INSERT'
+                LEFT JOIN fatura_tahsilat p ON r.table_name='fatura_tahsilat' AND p.id=r.record_id
+                LEFT JOIN fatura f ON f.id=p.fatura_id AND f.cari_id=?
+                LEFT JOIN cek k ON r.table_name='cek' AND k.id=r.record_id AND k.cari_id=?
+                WHERE a.table_name='hareket' AND a.record_id=? AND a.action='INSERT'
+                    AND (f.id IS NOT NULL OR k.id IS NOT NULL)""", (row[6], row[6], record_id)).fetchall()
+            for index, label in enumerate(("Satış faturası", "Çek no", "Çek vadesi", "Banka")):
+                candidates = {item[index] for item in linked if item[index]}
+                if len(candidates) == 1:
+                    value = candidates.pop()
+                    extra.append((label, display_date(value) if index == 2 else value))
+    else:
+        raise ValueError("Makbuz kaynağı geçersiz.")
+    if not row or cents(row[2]) <= 0:
+        raise ValueError("Bu kayıt için geçerli bir tahsilat veya ödeme bulunamadı.")
+    return title, f"{prefix}-{record_id}", row[:5], extra
+
+
 def dashboard_attention_rows(db, today, kind):
     if kind == "Fiyat Bekleyen Beton":
         return db.execute("""SELECT b.tarih, COALESCE(c.unvan,'—'),
@@ -1570,7 +1626,7 @@ class HoytasApp(tk.Tk):
             self.santiye_window.lift()
             self.refresh_santiye_tree()
             return
-        self.santiye_window = tk.Toplevel(self)
+        self.santiye_window = workspace_window(self)
         self.santiye_window.title("HOYTAŞ | Şantiye Kayıtları")
         self.santiye_window.geometry("900x440")
         self.santiye_window.transient(self)
@@ -1602,7 +1658,8 @@ class HoytasApp(tk.Tk):
         ttk.Label(self.gelen_fatura_tab,text="Tedarikçi faturalarını, vadesini ve kısmi/tam ödemelerini takip edin. Bu kayıt resmi e-belge portalına gönderim yapmaz.",foreground="#7a4b00",wraplength=1100).pack(anchor="w",pady=(7,8))
         self.gelen_fatura_tree=self._tree(self.gelen_fatura_tab,("id","tarih","vade","cari","belge","ara","kdv","toplam","odenen","kalan","durum"),("ID","Fatura Tarihi","Vade","Tedarikçi","Fatura No","Ara Toplam","KDV","Genel Toplam","Ödenen","Kalan","Durum"),(42,95,95,180,120,105,85,115,105,105,100))
         row=ttk.Frame(self.gelen_fatura_tab); row.pack(fill="x",pady=8)
-        ttk.Button(row,text="Seçili Faturaya Ödeme Gir",command=self.odeme_gelen_fatura).pack(side="left")
+        ttk.Button(row,text="Seçili Faturaya Ödeme Gir",command=lambda: self._offer_payment_receipt("invoice", self.odeme_gelen_fatura())).pack(side="left")
+        ttk.Button(row, text="Ödeme Makbuzları", command=self._invoice_payment_receipts).pack(side="left", padx=6)
         ttk.Button(row,text="Seçili Faturayı Düzenle",command=self.edit_gelen_fatura).pack(side="left",padx=8)
         ttk.Button(row,text="Seçili Faturayı Sil",command=lambda:self.delete_selected(self.gelen_fatura_tree,"gelen_fatura")).pack(side="right")
 
@@ -1642,12 +1699,13 @@ class HoytasApp(tk.Tk):
             if amount<=0 or amount>kalan: raise ValueError("Ödeme tutarı sıfırdan büyük ve kalan tutardan fazla olmamalı.")
             newpaid=round(row[3]+amount,2); status="Ödendi" if newpaid>=row[2] else "Kısmen Ödendi"; ref=f"Gelen fatura #{rid} ödeme - {row[1]}"
             with connect() as c:
-                c.insert_shared("INSERT INTO gelen_fatura_odeme(fatura_id,tarih,tutar,yontem,aciklama) VALUES(?,?,?,?,?)",(rid,dt,amount,d["yontem"],d["aciklama"]))
+                payment_id = c.insert_shared("INSERT INTO gelen_fatura_odeme(fatura_id,tarih,tutar,yontem,aciklama) VALUES(?,?,?,?,?)",(rid,dt,amount,d["yontem"],d["aciklama"])).lastrowid
                 c.execute("UPDATE gelen_fatura SET odenen=?,durum=? WHERE id=?",(newpaid,status,rid))
                 c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",(dt,row[0],"Gider","Alış Faturası Ödemesi",ref,amount,d["yontem"]))
                 if d["yontem"]=="Nakit": c.insert_shared("INSERT INTO nakit_kasa(tarih,yon,kaynak,aciklama,tutar,kullanici) VALUES(?,?,?,?,?,?)",(dt,"Para Çıkışı","Gelen Fatura",ref,amount,getattr(self,"current_user",{}).get("username","")))
                 elif d["yontem"]=="Banka": c.insert_shared("INSERT INTO banka_hareket(tarih,banka,hesap,yon,aciklama,tutar) VALUES(?,?,?,?,?,?)",(dt,"Banka","", "Para Çıkışı",ref,amount))
             self._refresh_selected_module(); messagebox.showinfo("Ödeme kaydedildi",f"Ödeme: {amount:,.2f} TL\\nKalan: {round(kalan-amount,2):,.2f} TL\\nDurum: {status}",parent=self)
+            return payment_id
         except Exception as e:messagebox.showerror("Ödeme kaydedilemedi",str(e),parent=self)
 
     def edit_gelen_fatura(self):
@@ -2467,7 +2525,7 @@ class HoytasApp(tk.Tk):
         except ValueError as exc:
             return messagebox.showwarning("Cari seçin", str(exc), parent=self)
         if customer:
-            self.cari_tahsilat(customer)
+            self._offer_payment_receipt("movement", self.cari_tahsilat(customer))
 
     def _export_dashboard_debt(self):
         self._open_module(self.borc_takip_tab)
@@ -2478,7 +2536,7 @@ class HoytasApp(tk.Tk):
         today = date.today()
         with connect() as db:
             records = dashboard_attention_rows(db, today, kind)
-        win = tk.Toplevel(self)
+        win = workspace_window(self)
         win.title(f"HOYTAŞ | {kind}")
         win.geometry("790x420")
         win.transient(self)
@@ -2809,7 +2867,17 @@ class HoytasApp(tk.Tk):
         mt.bind("<<TreeviewSelect>>", lambda _event:
                 edit_movement.pack(side="left") if mt.selection() else edit_movement.pack_forget())
         ttk.Button(movement_actions, text="Tahsilat Al",
-                   command=lambda: refresh_card(self.cari_tahsilat, 0)).pack(side="left", padx=6)
+                   command=lambda: refresh_card(lambda customer: self._offer_payment_receipt(
+                       "movement", self.cari_tahsilat(customer)), 0)).pack(side="left", padx=6)
+        receipt_button = ttk.Button(movement_actions, text="Makbuz Al", command=lambda: self._movement_receipt(mt))
+        def show_receipt_action(_event=None):
+            selected = mt.selection()
+            if selected and mt.set(selected[0], "tur") == "Alacak" and mt.set(selected[0], "kategori") in (
+                    "Tahsilat", "Tedarikçi Ödemesi"):
+                receipt_button.pack(side="left", padx=6)
+            else:
+                receipt_button.pack_forget()
+        mt.bind("<<TreeviewSelect>>", show_receipt_action, add="+")
         movement_output = self._action_menu(movement_actions, "Döküm Al", [
             ("Cari Hareketleri PDF", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
             ("Cari Hesap Ekstresi PDF", lambda: self.choose_cari_statement_pdf(cari_id)),
@@ -3089,13 +3157,62 @@ class HoytasApp(tk.Tk):
                 previous_grab.grab_set()
         return save
 
-    def _preview_then_save_pdf(self, report_type, final_path=None, cari_id=None, *, rows=None, print_dialog=False, sale_ids=None):
+    def _offer_payment_receipt(self, source, record_id):
+        if type(record_id) is int and record_id > 0 and messagebox.askyesno("Makbuz", "Kaydedilen işlem için makbuzu açalım mı?", parent=self):
+            self._export_payment_receipt(source, record_id)
+
+    def _movement_receipt(self, tree):
+        selected = tree.selection()
+        if selected:
+            self._export_payment_receipt("movement", int(tree.set(selected[0], "id")))
+
+    def _invoice_payment_receipts(self):
+        selected = self.gelen_fatura_tree.selection()
+        if not selected:
+            return messagebox.showinfo("Ödeme Makbuzu", "Önce alış faturasını seçin.", parent=self)
+        invoice_id = int(self.gelen_fatura_tree.set(selected[0], "id"))
+        with connect() as db:
+            rows = db.execute("""SELECT id,tarih,tutar,yontem FROM gelen_fatura_odeme
+                WHERE fatura_id=? ORDER BY tarih DESC,id DESC""", (invoice_id,)).fetchall()
+        self._choose_payment_receipt("invoice", rows)
+
+    def _supplier_payment_receipts(self):
+        selected = self.alisveris_tree.selection()
+        if not selected:
+            return messagebox.showinfo("Ödeme Makbuzu", "Önce tedarikçiyi seçin.", parent=self)
+        customer_id = int(self.alisveris_tree.set(selected[0], "id"))
+        with connect() as db:
+            rows = db.execute("""SELECT id,tarih,tutar,odeme_yontemi FROM hareket
+                WHERE cari_id=? AND tur='Alacak' AND kategori='Tedarikçi Ödemesi'
+                ORDER BY tarih DESC,id DESC""", (customer_id,)).fetchall()
+        self._choose_payment_receipt("movement", rows)
+
+    def _choose_payment_receipt(self, source, rows):
+        if not rows:
+            return messagebox.showinfo("Ödeme Makbuzu", "Bu seçimde kayıtlı ödeme yok.", parent=self)
+        choices = {f"{rid} - {display_date(day)} · {invoice_money(amount)} TL · {method or '—'}": rid
+                   for rid, day, amount, method in rows}
+        selected = self.prompt("Makbuz Al", [("payment", "Ödeme", "combo", list(choices))])
+        if selected and selected.get("payment") in choices:
+            self._export_payment_receipt(source, choices[selected["payment"]])
+
+    def _export_payment_receipt(self, source, record_id):
+        try:
+            with connect() as db:
+                receipt = payment_receipt(db, source, record_id)
+            self._preview_then_save_pdf(receipt[0], receipt=receipt)
+        except (sqlite3.Error, OSError, ValueError, RuntimeError, ImportError) as error:
+            messagebox.showerror("Makbuz açılamadı", str(error), parent=self)
+
+    def _preview_then_save_pdf(self, report_type, final_path=None, cari_id=None, *, rows=None, print_dialog=False, sale_ids=None, receipt=None):
         """Önce tek önizleme göster; kullanıcı onaylarsa bir kez hedef dosyayı seçtirip kaydet."""
         preview_path = None
         try:
             fd, preview_path = tempfile.mkstemp(prefix="HOYTAS_PDF_ONIZLEME_", suffix=".pdf")
             os.close(fd)
-            if sale_ids is not None:
+            if receipt is not None:
+                self.generate_pdf(report_type, preview_path, receipt=receipt)
+            elif sale_ids is not None:
                 self.generate_pdf(report_type, preview_path, cari_id, sale_ids=sale_ids)
             elif rows is None:
                 self.generate_pdf(report_type, preview_path, cari_id)
@@ -3110,7 +3227,7 @@ class HoytasApp(tk.Tk):
             except RuntimeError as exc:
                 messagebox.showerror("PDF önizlemesi açılamadı", f"PDF kaydedilmedi. Önce Adobe Acrobat/Reader ile önizleme açılmalıdır.\n\n{exc}", parent=self)
                 return False
-            customer = None
+            customer = receipt[2][1] if receipt is not None else None
             if cari_id is not None and report_type in (
                 *CARI_STATEMENT_REPORTS, "Cari Hareket Dökümü", "Cari Beton Satış Dökümü"
             ):
@@ -3131,7 +3248,7 @@ class HoytasApp(tk.Tk):
                 final_path = filedialog.asksaveasfilename(
                     parent=self, title=f"{title} – PDF Kaydet", defaultextension=".pdf",
                     filetypes=[("PDF dosyası", "*.pdf")],
-                    initialfile=self._report_filename(report_type, ".pdf", customer))
+                    initialfile=self._report_filename(receipt[1] if receipt is not None else report_type, ".pdf", customer))
             if not final_path:
                 return False
             os.makedirs(os.path.dirname(os.path.abspath(final_path)), exist_ok=True)
@@ -3224,7 +3341,7 @@ class HoytasApp(tk.Tk):
 
     def _preview_excel(self, workbook, parent):
         """Show the export's worksheets before choosing a destination."""
-        window = tk.Toplevel(parent)
+        window = workspace_window(parent)
         window.title("Excel Önizleme")
         window.geometry("880x540")
         window.transient(parent)
@@ -3465,7 +3582,7 @@ class HoytasApp(tk.Tk):
             issues = [r for r in rows if r[2] or r[3] or r[4] or r[5]]
             if not issues:
                 return messagebox.showinfo("Toplu cari kontrol", f"{len(rows)} cari kontrol edildi. Beton bağlantısı veya bakiye hesap hatası bulunmadı.", parent=self)
-            win = tk.Toplevel(self)
+            win = workspace_window(self)
             win.title("Toplu cari kontrol")
             win.geometry("920x480")
             win.minsize(650,360)
@@ -3561,7 +3678,7 @@ class HoytasApp(tk.Tk):
             ("PDF", lambda: self.export_selected_cari_pdf("Cari Hesap Ekstresi")),
             ("Excel", self.export_selected_cari_excel),
         ]).pack(side="left", padx=(0, 8))
-        ttk.Button(row,text="Tahsilat Al / Cari Borcunu Düş",command=self.cari_tahsilat).pack(side="left",padx=8)
+        ttk.Button(row,text="Tahsilat Al / Cari Borcunu Düş",command=lambda: self._offer_payment_receipt("movement", self.cari_tahsilat())).pack(side="left",padx=8)
         self._action_menu(row, "Cari İşlemleri", [
             ("Arşivle / Arşivden Çıkar", self.toggle_cari_archive),
             ("Kalıcı Sil (Yönetici)", lambda: self.delete_selected(self.cari_tree, "cari")),
@@ -3668,7 +3785,8 @@ class HoytasApp(tk.Tk):
         row=ttk.Frame(self.alisveris_cari_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Çarşı-Pazar Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Çarşı-Pazar Alışverişi")).pack(side="left")
         ttk.Button(row,text="Sanayi Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Sanayi Alışverişi")).pack(side="left",padx=8)
-        ttk.Button(row,text="Tedarikçiye Ödeme Yap",command=self.pay_supplier).pack(side="left")
+        ttk.Button(row,text="Tedarikçiye Ödeme Yap",command=lambda: self._offer_payment_receipt("movement", self.pay_supplier())).pack(side="left")
+        ttk.Button(row, text="Ödeme Makbuzları", command=self._supplier_payment_receipts).pack(side="left", padx=6)
         ttk.Button(row,text="Listeyi Yenile",command=self.refresh_alisveris_cari).pack(side="right")
 
     def add_tedarikci_cari(self):
@@ -3738,8 +3856,8 @@ class HoytasApp(tk.Tk):
                 return messagebox.showwarning("Tutar fazla",f"Ödeme kalan borcu aşamaz. Kalan borç: {safe_float(bal[0]):,.2f} TL",parent=self)
             name=bal[1]
             acik=(d["aciklama"] or f"{name} tedarikçi ödemesi").strip()
-            c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
-                (tarih,cari_id,"Alacak","Tedarikçi Ödemesi",acik,tutar,d["yontem"]))
+            payment_id = c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
+                (tarih,cari_id,"Alacak","Tedarikçi Ödemesi",acik,tutar,d["yontem"])).lastrowid
             c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
                 (tarih,cari_id,"Gider","Alışveriş Ödemesi",acik,tutar,d["yontem"]))
             if d["yontem"]=="Nakit":
@@ -3750,6 +3868,7 @@ class HoytasApp(tk.Tk):
                     (tarih,d["banka"] or "Banka","", "Para Çıkışı",acik,tutar))
         self._refresh_selected_module()
         messagebox.showinfo("Ödeme kaydedildi",f"{tutar:,.2f} TL ödeme kaydedildi; tedarikçi cari borcu düşürüldü.",parent=self)
+        return payment_id
 
     def _show_supplier_purchase_descriptions(self, _event=None):
         selection = self.alisveris_tree.selection()
@@ -3854,7 +3973,7 @@ class HoytasApp(tk.Tk):
             return messagebox.showinfo("Personel seçin", "Önce bir personel seçin.", parent=self)
         personel_id, name = self.personel_tree.item(selected[0], "values")[:2]
         personel_id = int(personel_id)
-        win = tk.Toplevel(self)
+        win = workspace_window(self)
         win.title(f"Personel Kartı - {name}")
         win.geometry("940x460")
         win.transient(self)
@@ -3909,14 +4028,10 @@ class HoytasApp(tk.Tk):
         refresh()
 
     def show_puantaj(self, personel_id=None, after_change=None):
-        win = tk.Toplevel(self)
+        win = workspace_window(self)
         win.title("HOYTAŞ Finans | Personel Puantajı")
         win.geometry("1150x620")
         win.minsize(900, 530)
-        try:
-            win.state("zoomed")
-        except tk.TclError:
-            win.attributes("-zoomed", True)
         first = date.today().replace(day=1)
         week = 0
         selected = None
@@ -4552,8 +4667,7 @@ class HoytasApp(tk.Tk):
 
     def prompt(self, title, fields, initial=None):
         initial = initial or {}
-        win = tk.Toplevel(self); win.title(title); win.transient(self); win.grab_set()
-        win.resizable(False, False)
+        win = workspace_window(self); win.title(title); win.transient(self); win.grab_set()
         entries = {}
         withholding_widgets = None
         payment_fields = {}
@@ -5001,7 +5115,7 @@ class HoytasApp(tk.Tk):
     def show_audit_log(self):
         if getattr(self, "current_user", {}).get("role") != "Yönetici":
             return messagebox.showwarning("Yetki gerekli", "İşlem geçmişini yalnızca yönetici görüntüleyebilir.", parent=self)
-        win = tk.Toplevel(self)
+        win = workspace_window(self)
         win.title("HOYTAŞ | İşlem Geçmişi")
         win.geometry(f"{min(1100, win.winfo_screenwidth() - 48)}x560")
         win.transient(self)
@@ -5068,7 +5182,7 @@ class HoytasApp(tk.Tk):
             selection = tree.selection()
             if not selection:
                 return
-            detail = tk.Toplevel(win)
+            detail = workspace_window(win)
             detail.title("HOYTAŞ | İşlem Ayrıntısı")
             detail.transient(win)
             detail.geometry("650x460")
@@ -5172,7 +5286,7 @@ class HoytasApp(tk.Tk):
                 publish_available = db.hybrid_slot == 1
             return manage_pending(self, self.membership_client, self.membership_session,
                                   publish if publish_available else None)
-        win=tk.Toplevel(self); win.title("Kullanıcı Yönetimi"); win.transient(self); win.grab_set(); win.geometry("520x390")
+        win=workspace_window(self); win.title("Kullanıcı Yönetimi"); win.transient(self); win.grab_set(); win.geometry("520x390")
         frm=ttk.Frame(win,padding=16); frm.pack(fill="both",expand=True)
         ttk.Label(frm,text="Kullanıcı Hesapları",font=("Segoe UI",15,"bold")).pack(anchor="w")
         tree=ttk.Treeview(frm,columns=("id","user","role","active"),show="headings",height=7)
@@ -5295,7 +5409,7 @@ class HoytasApp(tk.Tk):
             issues.append("Fatura adresi eksik.")
         if not details.get("senaryo"):
             issues.append("Belge senaryosu seçilmemiş.")
-        window = tk.Toplevel(self)
+        window = workspace_window(self)
         window.title("Fatura Cari Kontrolü")
         window.transient(self)
         body = ttk.Frame(window, padding=20)
@@ -5320,7 +5434,7 @@ class HoytasApp(tk.Tk):
                 WHERE cari_id=? AND durum<>'İptal edildi' ORDER BY tarih,id""", (customer,)).fetchall()
         if not available:
             return messagebox.showinfo("Satış bulunamadı", "Bu caride eşleştirilebilir beton satışı yok.", parent=self)
-        window = tk.Toplevel(self)
+        window = workspace_window(self)
         window.title("Beton Satışını Faturaya Bağla")
         window.geometry("980x480")
         window.transient(self)
@@ -5466,7 +5580,7 @@ class HoytasApp(tk.Tk):
 
     def show_invoice_tax_options(self):
         import webbrowser
-        window = tk.Toplevel(self)
+        window = workspace_window(self)
         window.title("Fatura Türleri ve GİB İşlem Kodları")
         window.geometry("860x560")
         window.transient(self)
@@ -5608,7 +5722,9 @@ class HoytasApp(tk.Tk):
                 WHERE f.id=? AND f.durum<>'İptal edildi' AND f.tahsil_edilecek-f.odenen>0.005""", (invoice_id,)).fetchone()
         if not customer:
             return messagebox.showinfo("Tahsilat", "Bu faturanın açık tahsilatı bulunmuyor.", parent=self)
-        self.cari_tahsilat(customer, invoice_id=invoice_id)
+        payment_id = self.cari_tahsilat(customer, invoice_id=invoice_id)
+        if payment_id is not None:
+            self._offer_payment_receipt("movement", payment_id)
 
     def cari_tahsilat(self, cari_context=None, *, invoice_id=None):
         """Seçili müşteriden alınan kısmi/tam ödemeyi cari ve para hareketlerine işler."""
@@ -5665,8 +5781,8 @@ class HoytasApp(tk.Tk):
                 c.insert_shared("INSERT INTO fatura_tahsilat(fatura_id,tarih,tutar,yontem,aciklama) VALUES(?,?,?,?,?)",
                           (fatura_id,tarih,tutar,d["yontem"],aciklama))
             # Tahsilat, cari borcunu yalnızca alınan tutar kadar azaltır.
-            c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
-                      (tarih, cari_id, "Alacak", "Tahsilat", aciklama, tutar, d["yontem"]))
+            payment_id = c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
+                      (tarih, cari_id, "Alacak", "Tahsilat", aciklama, tutar, d["yontem"])).lastrowid
             # Tahsilat gelir hareketi olarak raporlanır; satış borcu ayrıca korunur.
             c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
                       (tarih, cari_id, "Gelir", "Tahsilat", aciklama, tutar, d["yontem"]))
@@ -5682,6 +5798,7 @@ class HoytasApp(tk.Tk):
                           ("Alınan", d["banka"] or "", "", cari_id, cek_no, cari_unvan, vade, tutar, "Bekliyor", aciklama))
         self._refresh_selected_module()
         messagebox.showinfo("Tahsilat kaydedildi", f"{tutar:,.2f} TL tahsilat kaydedildi. Cari bakiye alınan tutar kadar düşürüldü.", parent=self)
+        return payment_id
 
     def toggle_cari_archive(self):
         selected = self.cari_tree.selection()
@@ -6214,9 +6331,9 @@ class HoytasApp(tk.Tk):
         except Exception as e:
             messagebox.showerror("PDF hatası",str(e))
 
-    def generate_pdf(self, report_type, path, cari_id=None, *, display_rows=None, sale_ids=None):
+    def generate_pdf(self, report_type, path, cari_id=None, *, display_rows=None, sale_ids=None, receipt=None):
         from reportlab.lib import colors
-        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.pagesizes import A4, A5, landscape
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.enums import TA_CENTER, TA_RIGHT
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
@@ -6241,6 +6358,37 @@ class HoytasApp(tk.Tk):
                     break
                 except Exception:
                     continue
+        if receipt is not None:
+            title, number, (day, party, amount, method, description), extra = receipt
+            green = colors.HexColor("#174D30")
+            shade = colors.HexColor("#F4F8EF")
+            doc = SimpleDocTemplate(path, pagesize=landscape(A5), leftMargin=28, rightMargin=28,
+                                    topMargin=22, bottomMargin=22, title=f"HOYTAŞ · {title} · {number}",
+                                    author="HOYTAŞ Hazır Beton")
+            style = ParagraphStyle("Receipt", fontName=font_name, fontSize=9, leading=12)
+            heading = ParagraphStyle("ReceiptTitle", parent=style, fontSize=17, leading=21, textColor=green)
+            logo_path = os.path.join(APP_DIR, "hoytas_logo.png")
+            brand = (RLImage(logo_path, width=43, height=43, kind="proportional", mask="auto")
+                     if os.path.isfile(logo_path) else Paragraph("HOYTAŞ HAZIR BETON", heading))
+            identity = Table([[brand, Paragraph(title, heading)],
+                              ["", Paragraph(f"{escape(display_date(day))} · {escape(number)}", style)]],
+                             colWidths=[195, 330], hAlign="LEFT")
+            identity.setStyle(TableStyle([("VALIGN", (0,0),(-1,-1), "MIDDLE"),
+                                          ("LINEBELOW", (0,-1),(-1,-1), 1, green)]))
+            info = [("Cari", party), ("Tutar", invoice_money(amount) + " TL"),
+                    ("Yalnız", invoice_amount_in_words(amount)), ("Ödeme şekli", method or "—"),
+                    *extra]
+            if description:
+                info.append(("Açıklama", description))
+            details = Table([[Paragraph(escape(label), style), Paragraph(escape(str(value)), style)]
+                             for label, value in info], colWidths=[110, 415], hAlign="LEFT")
+            details.setStyle(TableStyle([("ROWBACKGROUNDS", (0,0),(-1,-1), [shade, colors.white]),
+                                         ("VALIGN", (0,0),(-1,-1), "TOP")]))
+            signatures = Table([["Ödeme Yapan", "Tahsil Eden"]], colWidths=[262.5, 262.5], hAlign="LEFT")
+            signatures.setStyle(TableStyle([("FONTNAME", (0,0),(-1,-1), font_name),
+                                            ("LINEABOVE", (0,0),(-1,0), 0.6, green)]))
+            doc.build([identity, Spacer(1,8), details, Spacer(1,24), signatures])
+            return
         doc=SimpleDocTemplate(path,pagesize=landscape(A4) if report_type not in ("Cari Hesap Ekstresi","Fatura Taslağı PDF") else A4,
             rightMargin=28,leftMargin=28,topMargin=30,bottomMargin=30,
             title=f"HOYTAŞ - {report_type}", author="HOYTAŞ Hazır Beton", subject="Finans ve İşletme Yönetimi Raporu", pageCompression=1)

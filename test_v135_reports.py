@@ -125,6 +125,53 @@ def verify_pending_debt():
     assert shown[pending][4:] == ("3,050.00", "Alacak kaydı yok")
 
 
+def verify_receipts():
+    with h.connect() as db:
+        customer = db.execute("""INSERT INTO cari(tur,unvan,created_at)
+            VALUES('Müşteri','Örnek İnşaat','2026-12-10')""").lastrowid
+        supplier = db.execute("""INSERT INTO cari(tur,unvan,created_at)
+            VALUES('Tedarikçi','Çimento Ltd.','2026-12-10')""").lastrowid
+        collection = db.insert_shared("""INSERT INTO hareket
+            (tarih,cari_id,tur,kategori,tutar,odeme_yontemi)
+            VALUES('2026-12-10',?,'Alacak','Tahsilat',400.25,'Çek')""", (customer,)).lastrowid
+        mirror = db.insert_shared("""INSERT INTO hareket
+            (tarih,cari_id,tur,kategori,tutar,odeme_yontemi)
+            VALUES('2026-12-10',?,'Gelir','Tahsilat',400.25,'Çek')""", (customer,)).lastrowid
+        supplier_payment = db.insert_shared("""INSERT INTO hareket
+            (tarih,cari_id,tur,kategori,tutar,odeme_yontemi)
+            VALUES('2026-12-10',?,'Alacak','Tedarikçi Ödemesi',100,'Nakit')""", (supplier,)).lastrowid
+        bill = db.insert_shared("""INSERT INTO gelen_fatura(tarih,cari_id,belge_no,genel_toplam)
+            VALUES('2026-12-10',?,'ALIŞ-001',950)""", (supplier,)).lastrowid
+        invoice_payment = db.insert_shared("""INSERT INTO gelen_fatura_odeme
+            (fatura_id,tarih,tutar,yontem,aciklama)
+            VALUES(?,'2026-12-10',250,'Banka','Kısmi ödeme')""", (bill,)).lastrowid
+        db.insert_shared("""INSERT INTO cek(yon,cari_id,cek_no,vade,tutar,banka)
+            VALUES('Alınan',?,'CK-100','2026-12-17',400.25,'Örnek Banka')""", (customer,))
+    for source, record_id, expected in (
+        ("movement", collection, ("Tahsilat Makbuzu", "400,25", "CK-100", "17.12.2026")),
+        ("movement", supplier_payment, ("Ödeme Makbuzu", "100,00", "Çimento Ltd.")),
+        ("invoice", invoice_payment, ("Ödeme Makbuzu", "250,00", "ALIŞ-001")),
+    ):
+        with h.connect() as db:
+            receipt = h.payment_receipt(db, source, record_id)
+            assert receipt == h.payment_receipt(db, source, record_id)
+            assert db.total_changes == 0
+        output = Path(h.ISOLATED_PROFILE_DIR) / f"{receipt[1]}.pdf"
+        h.HoytasApp.generate_pdf(SimpleNamespace(), receipt[0], str(output), receipt=receipt)
+        pages = PdfReader(output).pages
+        assert len(pages) == 1 and int(pages[0].mediabox.width) == 595
+        assert all(text in pages[0].extract_text() for text in (*expected, receipt[1]))
+    with h.connect() as db:
+        try:
+            h.payment_receipt(db, "movement", mirror)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("A receipt was issued for the mirrored income entry")
+
+
+
 if __name__ == "__main__":
     verify()
     verify_pending_debt()
+    verify_receipts()

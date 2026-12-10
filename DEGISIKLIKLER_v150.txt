@@ -1,0 +1,6 @@
+HOYTAŞ v150
+- Cari tahsilatları için Tahsilat Makbuzu eklendi.
+- Tedarikçi ve alış faturası ödemeleri için Ödeme Makbuzu eklendi.
+- Makbuzlar yarım A4 PDF olarak önizlenebilir, kaydedilebilir ve yazdırılabilir.
+- Tekrar alınan makbuz aynı işlem numarasını kullanır.
+- Çalışma pencereleri tam boyutta açılır.
