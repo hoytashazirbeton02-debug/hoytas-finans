@@ -39,7 +39,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturalı Cari Ekstresi",
     "Faturasız Cari Ekstresi",
 )
-TARGET_SCHEMA_VERSION = 62
+TARGET_SCHEMA_VERSION = 63
 APP_VERSION = 150
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
@@ -568,6 +568,49 @@ def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *, hour
         VALUES(?,?,?,?,?,?,?,?)""", (personel_id, period, payment_id, str(salary), divisor, factor, overtime, hourly))
 
 
+ADVANCE_OFFSET = "Avans Mahsubu"
+ADVANCE_BALANCES = """SELECT a.id,a.tarih,p.ad,
+    CAST(ROUND(a.tutar * 100) AS INTEGER) - COALESCE(SUM(CAST(ROUND(m.tutar * 100) AS INTEGER)),0)
+    AS kalan_kurus
+    FROM maas_odeme a JOIN personel p ON p.id=a.personel_id
+    LEFT JOIN maas_odeme m ON m.avans_id=a.id
+    WHERE a.islem_turu='Nakit Avans'"""
+
+
+def display_advance(cents):
+    return f"{Decimal(cents) / 100:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def install_advance_rules(db):
+    db.execute("CREATE INDEX IF NOT EXISTS idx_maas_odeme_avans ON maas_odeme(avans_id)")
+    for action in ("INSERT", "UPDATE"):
+        omit_current = "AND m.id<>OLD.id" if action == "UPDATE" else ""
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS maas_avans_{action.lower()}
+            BEFORE {action} ON maas_odeme
+            WHEN NEW.avans_id IS NOT NULL OR NEW.islem_turu='Avans Mahsubu'
+            BEGIN
+                SELECT RAISE(ABORT, 'Avans, tarih veya mahsup tutari gecersiz ya da kalan avansi asiyor.')
+                WHERE NEW.islem_turu<>'Avans Mahsubu' OR NOT EXISTS (
+                    SELECT 1 FROM maas_odeme a
+                    WHERE a.id=NEW.avans_id AND a.islem_turu='Nakit Avans'
+                        AND a.personel_id=NEW.personel_id AND a.tarih<=NEW.tarih
+                        AND COALESCE(NEW.yontem,'')='' AND length(NEW.donem)=7
+                        AND ROUND(NEW.tutar * 100)>=1
+                        AND ABS(NEW.tutar * 100 - ROUND(NEW.tutar * 100))<0.00001
+                        AND ROUND(NEW.tutar * 100)<=ROUND(a.tutar * 100) - COALESCE((
+                            SELECT SUM(ROUND(m.tutar * 100)) FROM maas_odeme m
+                            WHERE m.avans_id=a.id {omit_current}
+                        ),0)
+                );
+            END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS maas_avans_koru
+        BEFORE UPDATE OF personel_id,islem_turu,tarih,tutar ON maas_odeme
+        WHEN (NEW.personel_id IS NOT OLD.personel_id OR NEW.islem_turu IS NOT OLD.islem_turu
+          OR NEW.tarih IS NOT OLD.tarih OR NEW.tutar IS NOT OLD.tutar)
+          AND EXISTS (SELECT 1 FROM maas_odeme WHERE avans_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT, 'Bagli mahsup kaydi olan avans degistirilemez.'); END""")
+
+
 def connect(path=None):
     path = DB_PATH if path is None else path
     existed = os.path.isfile(path) and os.path.getsize(path) > 0
@@ -594,6 +637,14 @@ def connect(path=None):
     if existed and current_version < TARGET_SCHEMA_VERSION:
         _verified_sqlite_backup(con, f"hoytas_v{current_version}_v{TARGET_SCHEMA_VERSION}_oncesi")
     con.executescript(SCHEMA)
+    con.execute("BEGIN IMMEDIATE")
+    current_version = con.execute("PRAGMA user_version").fetchone()[0]
+    if current_version >= TARGET_SCHEMA_VERSION:
+        con.rollback()
+        if current_version == TARGET_SCHEMA_VERSION:
+            return _enable_hybrid_capture(con)
+        con.close()
+        raise RuntimeError("Veritabanı daha yeni bir sürüme ait.")
     con.execute("""CREATE VIEW IF NOT EXISTS cari_bakiye AS
         SELECT c.id AS cari_id, c.unvan, c.tur,
           COALESCE((SELECT SUM(h.tutar) FROM hareket h WHERE h.cari_id=c.id AND h.tur='Borç'),0) AS toplam_borc,
@@ -608,7 +659,8 @@ def connect(path=None):
         "beton_satis": [("santiye_id", "INTEGER"), ("beton_cinsi", "TEXT NOT NULL DEFAULT ''"), ("pompa_ucreti", "REAL NOT NULL DEFAULT 0"), ("mikser_nakliye_ucreti", "REAL NOT NULL DEFAULT 0"), ("fatura_id", "INTEGER REFERENCES fatura(id) ON DELETE RESTRICT")],
         "kullanici": [("kurtarma_hash", "TEXT"), ("kurtarma_salt", "TEXT")],
         "banka_hareket": [("karsi_taraf", "TEXT NOT NULL DEFAULT ''")],
-        "maas_odeme": [("islem_turu", "TEXT NOT NULL DEFAULT 'Maaş'")],
+        "maas_odeme": [("islem_turu", "TEXT NOT NULL DEFAULT 'Maaş'"),
+                       ("avans_id", "INTEGER REFERENCES maas_odeme(id) ON DELETE RESTRICT")],
         "mastarci_hesap": [("musteri", "TEXT NOT NULL DEFAULT ''")],
         "personel_puantaj": [("manuel_mesai_dakika", "INTEGER")],
         "puantaj_onay": [("saatlik_mesai_ucreti", "TEXT")],
@@ -619,6 +671,8 @@ def connect(path=None):
         for col, typ in columns:
             if col not in existing:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+
+    install_advance_rules(con)
 
     con.execute("""CREATE TABLE IF NOT EXISTS fatura_tahsilat (id INTEGER PRIMARY KEY AUTOINCREMENT, fatura_id INTEGER NOT NULL, tarih TEXT NOT NULL, tutar REAL NOT NULL CHECK(tutar > 0), yontem TEXT NOT NULL, aciklama TEXT, FOREIGN KEY(fatura_id) REFERENCES fatura(id) ON DELETE RESTRICT)""")
     con.execute("UPDATE fatura SET tahsil_edilecek=genel_toplam WHERE tahsil_edilecek=0 AND tevkifat_oran=0 AND genel_toplam>0")
@@ -671,6 +725,9 @@ def connect(path=None):
     if current_version < 62:
         for action in ("insert", "update", "delete"):
             con.execute(f"DROP TRIGGER IF EXISTS audit_beton_satis_{action}")
+    if current_version < 63:
+        for action in ("insert", "update", "delete"):
+            con.execute(f"DROP TRIGGER IF EXISTS audit_maas_odeme_{action}")
     _install_audit_triggers(con)
     from operation_undo import create_journal
 
@@ -682,6 +739,7 @@ def connect(path=None):
         raise RuntimeError(f"HOYTAŞ veritabanı bütünlük kontrolünden geçemedi: {integrity}")
     # Sürüm numarası ancak bütün yükseltmeler ve bütünlük kontrolü başarıyla tamamlandıktan sonra yazılır.
     con.execute(f"PRAGMA user_version = {TARGET_SCHEMA_VERSION}")
+    con.commit()
     return _enable_hybrid_capture(con)
 
 CHEQUE_STATES = ("Bekliyor", "Portföyde", "Tahsilde", "Ciro Edildi", "Tahsil Edildi", "Ödendi", "İade", "Karşılıksız")
@@ -866,7 +924,7 @@ AUDIT_FIELDS = {
     "beton_cinsi": "Beton cinsi", "pompa_ucreti": "Pompa ücreti",
     "mikser_nakliye_ucreti": "Mikser nakliye ücreti", "odeme_durumu": "Ödeme durumu",
     "santiye_id": "Şantiye no", "cek_no": "Çek no", "aciklama": "Açıklama",
-    "tutar": "Tutar", "toplam": "Toplam", "unvan": "Ünvan",
+    "tutar": "Tutar", "toplam": "Toplam", "unvan": "Ünvan", "avans_id": "Bağlı avans",
 }
 
 
@@ -3994,18 +4052,26 @@ class HoytasApp(tk.Tk):
                           ("ID", "Tarih", "İşlem Türü", "Dönem", "Tutar TL", "Ödeme Yöntemi", "Açıklama"),
                           (55, 95, 115, 95, 100, 120, 240))
 
+        balance = ttk.Label(bar)
+        balance.pack(side="right", padx=8)
+
         def refresh():
             with connect() as db:
+                advances = db.execute(ADVANCE_BALANCES +
+                    " AND a.personel_id=? GROUP BY a.id", (personel_id,)).fetchall()
                 account = db.execute("""SELECT p.ad, COALESCE(o.iban,'') FROM personel p
                     LEFT JOIN personel_odeme_bilgisi o ON o.personel_id=p.id WHERE p.id=?""",
                     (personel_id,)).fetchone()
                 rows = db.execute("""SELECT id,tarih,COALESCE(islem_turu,'Maaş'),donem,
-                    printf('%.2f',tutar),COALESCE(yontem,''),COALESCE(aciklama,'')
+                    printf('%.2f',tutar),COALESCE(yontem,''),
+                    CASE WHEN avans_id IS NULL THEN COALESCE(aciklama,'')
+                         ELSE 'Avans #' || avans_id || ' · ' || COALESCE(aciklama,'') END
                     FROM maas_odeme WHERE personel_id=? ORDER BY tarih,id""", (personel_id,)).fetchall()
             if account:
                 win.title(f"Personel Kartı - {account[0]}")
                 iban_value.set(account[1])
             copy_iban.state(["!disabled"] if iban_value.get() else ["disabled"])
+            balance.configure(text=f"Kalan avans: {display_advance(sum(row[3] for row in advances))} TL")
             self.fill_tree(tree, rows)
 
         def edit_payment():
@@ -4020,6 +4086,11 @@ class HoytasApp(tk.Tk):
 
         for label, kind in (("Maaş", "Maaş"), ("Avans", "Nakit Avans"), ("Mesai", "Mesai"), ("Kesinti", "Kesinti")):
             ttk.Button(bar, text=label, command=lambda selected_kind=kind: add(selected_kind)).pack(side="left", padx=(0, 6))
+        def offset_advance():
+            self.add_advance_offset(personel_id)
+            refresh()
+
+        ttk.Button(bar, text="Avans Mahsup Et", command=offset_advance).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Puantaj", command=lambda: self.show_puantaj(personel_id, refresh)).pack(side="left")
         ttk.Button(bar, text="Yenile", command=refresh).pack(side="right")
         tree._undo_table = "maas_odeme"
@@ -4672,7 +4743,10 @@ class HoytasApp(tk.Tk):
         withholding_widgets = None
         payment_fields = {}
         body = ttk.Frame(win, padding=16); body.pack(fill="both", expand=True)
-        if title != "Yeni Beton Satışı":
+        if title == "Avans Mahsup Et":
+            ttk.Label(body, text="Mahsup avans bakiyesini düşürür. Maaş ödemesine personele fiilen ödenen net tutarı yazın.",
+                      foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        elif title != "Yeni Beton Satışı":
             ttk.Label(body, text="Bilgileri kontrol edin. Cari alanında serbestçe yazabilir, önerileri ok tuşuyla açabilirsiniz.",
                       foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
         for r, (key, label, kind, options) in enumerate(fields):
@@ -4836,6 +4910,12 @@ class HoytasApp(tk.Tk):
         sel=tree.selection()
         if not sel: return messagebox.showinfo("Kayıt seçin","Düzenlemek için önce bir satır seçin.",parent=self)
         rid=int(tree.item(sel[0],"values")[0])
+        if table == "maas_odeme":
+            with connect() as db:
+                offset = db.execute("SELECT avans_id FROM maas_odeme WHERE id=?", (rid,)).fetchone()
+            if offset and offset[0] is not None:
+                return messagebox.showinfo("Avans mahsubu",
+                    "Düzeltmek için İşlemi Geri Al seçeneğini kullanıp yeni mahsup girin.", parent=self)
         if table in ("fatura", "beton_satis", "hareket"):
             with connect() as db:
                 protected = record_is_posted(db, table, rid)
@@ -5021,6 +5101,7 @@ class HoytasApp(tk.Tk):
         bar=ttk.Frame(self.maas_tab); bar.pack(fill="x")
         ttk.Label(bar,text="Personel Maaş Ödemeleri",font=("Segoe UI",15,"bold")).pack(side="left")
         ttk.Button(bar,text="Yeni Maaş Ödemesi",command=self.add_maas_odeme).pack(side="right")
+        ttk.Button(bar,text="Avans Mahsup Et",command=self.add_advance_offset).pack(side="right", padx=6)
         self.maas_tree=self._tree(self.maas_tab,("id","tarih","personel","islem_turu","donem","tutar","yontem","aciklama"),("ID","Tarih","Personel","İşlem Türü","Dönem","Tutar TL","Yöntem","Açıklama"),(45,110,200,120,100,120,120,280))
         row=ttk.Frame(self.maas_tab); row.pack(fill="x",pady=6)
         ttk.Button(row,text="Düzenle",command=lambda:self.edit_selected(self.maas_tree,"maas_odeme")).pack(side="left")
@@ -5051,6 +5132,43 @@ class HoytasApp(tk.Tk):
                 c.execute("UPDATE stok SET miktar=? WHERE id=?",(new,sid))
             self._refresh_selected_module()
         except Exception as e: messagebox.showerror("Stok hareketi kaydedilemedi",str(e),parent=self)
+
+    def add_advance_offset(self, personel_id=None):
+        query = ADVANCE_BALANCES
+        params = ()
+        if personel_id is not None:
+            query += " AND a.personel_id=?"
+            params = (personel_id,)
+        with connect() as db:
+            advances = db.execute(query + " GROUP BY a.id HAVING kalan_kurus>0 ORDER BY a.tarih,a.id",
+                                  params).fetchall()
+        if not advances:
+            return messagebox.showinfo("Avans mahsubu", "Mahsup edilecek açık avans yok.", parent=self)
+        choices = {f"#{aid} | {name} | {display_date(day)} | Kalan {display_advance(cents)} TL": aid
+                   for aid, day, name, cents in advances}
+        data = self.prompt("Avans Mahsup Et", [
+            ("avans", "Açık avans", "combo", list(choices)),
+            ("tarih", "Mahsup tarihi", "entry", None),
+            ("donem", "Maaş dönemi (YYYY-AA)", "entry", None),
+            ("tutar", "Maaştan düşülen tutar (TL)", "entry", None),
+            ("aciklama", "Açıklama", "entry", None),
+        ], {"donem": date.today().strftime("%Y-%m")})
+        if not data:
+            return
+        try:
+            day = date.fromisoformat(data["tarih"] or date.today().isoformat()).isoformat()
+            period = date.fromisoformat(data["donem"] + "-01").strftime("%Y-%m")
+            cents = mastarci_odeme_kurus(data["tutar"])
+            with connect() as db:
+                inserted = db.execute("""INSERT INTO maas_odeme
+                    (tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu,avans_id)
+                    SELECT ?,personel_id,?,?,'',?,?,id FROM maas_odeme WHERE id=?""",
+                    (day, period, cents / 100, data["aciklama"], ADVANCE_OFFSET, choices[data["avans"]]))
+                if inserted.rowcount != 1:
+                    raise ValueError("Seçilen avans artık mevcut değil.")
+            self._refresh_selected_module()
+        except (ValueError, sqlite3.Error) as error:
+            messagebox.showerror("Avans mahsubu kaydedilemedi", str(error), parent=self)
 
     def add_maas_odeme(self, personel_id=None, kind=None):
         with connect() as db:
@@ -6279,7 +6397,7 @@ class HoytasApp(tk.Tk):
                 self.fill_tree(self.stok_hareket_tree,c.execute("SELECT sh.id,sh.tarih,COALESCE(s.ad,''),sh.yon,printf('%.2f',sh.miktar),COALESCE(sh.aciklama,'') FROM stok_hareket sh LEFT JOIN stok s ON s.id=sh.stok_id ORDER BY sh.tarih ASC,sh.id ASC").fetchall())
         if page is None or page == str(self.maas_tab):
             if hasattr(self,"maas_tree"):
-                self.fill_tree(self.maas_tree,c.execute("SELECT m.id,m.tarih,COALESCE(p.ad,''),COALESCE(m.islem_turu,'Maaş'),m.donem,printf('%.2f',m.tutar),COALESCE(m.yontem,''),COALESCE(m.aciklama,'') FROM maas_odeme m LEFT JOIN personel p ON p.id=m.personel_id ORDER BY m.tarih ASC,m.id ASC").fetchall())
+                self.fill_tree(self.maas_tree,c.execute("SELECT m.id,m.tarih,COALESCE(p.ad,''),COALESCE(m.islem_turu,'Maaş'),m.donem,printf('%.2f',m.tutar),COALESCE(m.yontem,''),CASE WHEN m.avans_id IS NULL THEN COALESCE(m.aciklama,'') ELSE 'Avans #' || m.avans_id || ' · ' || COALESCE(m.aciklama,'') END FROM maas_odeme m LEFT JOIN personel p ON p.id=m.personel_id ORDER BY m.tarih ASC,m.id ASC").fetchall())
         if page is None or page == str(self.banka_tab):
             if hasattr(self,"banka_tree"):
                 self.fill_tree(self.banka_tree,c.execute("SELECT id,tarih,banka,COALESCE(hesap,''),yon,karsi_taraf,COALESCE(aciklama,''),printf('%.2f',tutar) FROM banka_hareket ORDER BY tarih ASC,id ASC").fetchall())
@@ -7001,17 +7119,28 @@ class HoytasApp(tk.Tk):
                     ON k.notlar = 'Beton satış tahsilatı #' || b.id AND k.yon = 'Alınan'
                     WHERE k.cari_id IS NOT b.cari_id
                 """).fetchone()[0]
+                advance_mismatches = c.execute("""SELECT COUNT(*) FROM maas_odeme m
+                    LEFT JOIN maas_odeme a ON a.id=m.avans_id
+                    WHERE (m.avans_id IS NOT NULL OR m.islem_turu='Avans Mahsubu') AND
+                        (a.id IS NULL OR a.islem_turu<>'Nakit Avans' OR
+                         m.islem_turu<>'Avans Mahsubu' OR m.personel_id<>a.personel_id OR m.tarih<a.tarih)
+                    """).fetchone()[0]
+                exceeded_advances = c.execute("SELECT COUNT(*) FROM (" + ADVANCE_BALANCES +
+                    " GROUP BY a.id HAVING kalan_kurus<0)").fetchone()[0]
                 record_counts = {}
-                for table in ("cari", "hareket", "cek", "beton_satis", "fatura", "gelen_fatura"):
+                for table in ("cari", "hareket", "cek", "beton_satis", "fatura", "gelen_fatura", "maas_odeme"):
                     record_counts[table] = c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             backup_path = self._create_backup_file()
             integrity_ok = len(integrity) == 1 and integrity[0][0] == "ok"
-            status = "BAŞARILI" if integrity_ok and not fk_errors and not cheque_mismatches else "İNCELEME GEREKİYOR"
+            has_errors = fk_errors or cheque_mismatches or advance_mismatches or exceeded_advances
+            status = "BAŞARILI" if integrity_ok and not has_errors else "İNCELEME GEREKİYOR"
             details = "\n".join(f"• {k}: {v:,} kayıt" for k,v in record_counts.items())
             fk_text = "Yabancı anahtar kontrolü: Sorun bulunmadı." if not fk_errors else f"Yabancı anahtar uyarısı: {len(fk_errors)} ilişki kaydı incelenmeli."
             report = (f"Sonuç: {status}\nŞema sürümü: {schema_version}\n"
                       f"SQLite bütünlük kontrolü: {'OK' if integrity_ok else integrity}\n{fk_text}\n"
-                      f"Satışla carisi uyuşmayan bağlı çek: {cheque_mismatches}\n\n"
+                      f"Satışla carisi uyuşmayan bağlı çek: {cheque_mismatches}\n"
+                      f"Bağlantısı tutarsız avans mahsubu: {advance_mismatches}\n"
+                      f"Tutarı aşılmış avans: {exceeded_advances}\n\n"
                       f"Kayıt özeti:\n{details}\n\nDoğrulanmış yedek:\n{backup_path}")
             messagebox.showinfo("Veritabanı Sağlık Kontrolü", report, parent=self)
         except Exception as exc:

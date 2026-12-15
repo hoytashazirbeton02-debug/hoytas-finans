@@ -82,6 +82,10 @@ def _reverse_row(db, table, record_id, previous, written):
         for row in (old, new):
             if isinstance(row, dict):
                 row.setdefault("fatura_id", None)
+    if table == "maas_odeme" and "avans_id" in columns:
+        for row in (old, new):
+            if isinstance(row, dict):
+                row.setdefault("avans_id", None)
     if any(row is not None and (row.keys() != set(columns) or row["id"] != record_id) for row in (old, new)):
         raise UndoUnavailable("Kayıt yapısı değiştiği için bu işlem geri alınamadı.")
     current = db.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
