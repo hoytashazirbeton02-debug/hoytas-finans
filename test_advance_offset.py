@@ -38,6 +38,10 @@ class AdvanceOffsetTests(unittest.TestCase):
                 offset = db.execute(insert, ("2026-12-15", 1, 350.25)).lastrowid
             with hoytas.connect(path) as db:
                 self.assertEqual(db.execute(hoytas.ADVANCE_BALANCES + " GROUP BY a.id").fetchone()[3], 64975)
+                summary = hoytas.advance_summary(db.execute(hoytas.ADVANCE_BALANCES + " GROUP BY a.id").fetchall())
+                self.assertIn("Verilen avans: 1.000,00 TL", summary)
+                self.assertIn("Maaştan düşülen: 350,25 TL", summary)
+                self.assertIn("Kalan avans: 649,75 TL", summary)
                 for invalid in (("2026-12-15", 1, 649.76), ("2026-12-15", 2, 10),
                                 ("2026-11-30", 1, 10), ("2026-12-15", 1, 0.001)):
                     with self.assertRaises(sqlite3.IntegrityError):
@@ -96,7 +100,7 @@ def verify_desktop():
             app._open_module(app.maas_tab)
             app.update()
             app.after(25, submit, "350,25")
-            button(app.maas_tab, "Avans Mahsup Et").invoke()
+            button(app.maas_tab, "Avansı Maaştan Düş").invoke()
             app._refresh_from_button()
             assert any(app.maas_tree.set(row, "islem_turu") == "Avans Mahsubu"
                        for row in app.maas_tree.get_children())
@@ -111,7 +115,7 @@ def verify_desktop():
             assert any("649,75 TL" in w.cget("text") for w in descendants(card)
                        if isinstance(w, h.ttk.Label))
             app.after(25, submit, "649,75")
-            button(card, "Avans Mahsup Et").invoke()
+            button(card, "Avansı Maaştan Düş").invoke()
             assert any("0,00 TL" in w.cget("text") for w in descendants(card)
                        if isinstance(w, h.ttk.Label))
             showerror.assert_not_called()

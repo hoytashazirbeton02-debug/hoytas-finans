@@ -71,6 +71,10 @@ def install_baseline(target, legacy, client, session, connect, relay):
                 tables["beton_satis"] = [{"mikser_nakliye_ucreti": 0, **row} for row in tables["beton_satis"]]
             if "fatura_id" in {column[1] for column in db.execute("PRAGMA table_info(beton_satis)")}:
                 tables["beton_satis"] = [{"fatura_id": None, **row} for row in tables["beton_satis"]]
+            if "maas_odeme" in tables and any(
+                column[1] == "avans_id" for column in db.execute("PRAGMA table_info(maas_odeme)")
+            ):
+                tables["maas_odeme"] = [{"avans_id": None, **row} for row in tables["maas_odeme"]]
             for table in (*TABLES, *BASELINE_HISTORY):
                 if table in BASELINE_HISTORY and table not in history:
                     continue
@@ -134,7 +138,8 @@ def restore_enrolled_history(target, client, session, connect):
             for table in group:
                 columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
                 db.executemany(f"INSERT INTO {table} ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
-                               ([row[column] for column in columns] for row in history[table]))
+                               ([row.get(column) if table == "maas_odeme" and column == "avans_id"
+                                 else row[column] for column in columns] for row in history[table]))
         fields = ("changed_at", "actor", "table_name", "record_id", "action", "old_values", "new_values")
         names = ",".join(fields)
         existing = set(db.execute(f"SELECT {names} FROM audit_log"))

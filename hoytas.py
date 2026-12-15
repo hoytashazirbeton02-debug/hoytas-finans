@@ -571,7 +571,7 @@ def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *, hour
 ADVANCE_OFFSET = "Avans Mahsubu"
 ADVANCE_BALANCES = """SELECT a.id,a.tarih,p.ad,
     CAST(ROUND(a.tutar * 100) AS INTEGER) - COALESCE(SUM(CAST(ROUND(m.tutar * 100) AS INTEGER)),0)
-    AS kalan_kurus
+    AS kalan_kurus, CAST(ROUND(a.tutar * 100) AS INTEGER) AS verilen_kurus
     FROM maas_odeme a JOIN personel p ON p.id=a.personel_id
     LEFT JOIN maas_odeme m ON m.avans_id=a.id
     WHERE a.islem_turu='Nakit Avans'"""
@@ -579,6 +579,14 @@ ADVANCE_BALANCES = """SELECT a.id,a.tarih,p.ad,
 
 def display_advance(cents):
     return f"{Decimal(cents) / 100:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def advance_summary(advances):
+    remaining = sum(row[3] for row in advances)
+    given = sum(row[4] for row in advances)
+    return (f"Verilen avans: {display_advance(given)} TL   |   "
+            f"Maaştan düşülen: {display_advance(given - remaining)} TL   |   "
+            f"Kalan avans: {display_advance(remaining)} TL")
 
 
 def install_advance_rules(db):
@@ -4048,12 +4056,11 @@ class HoytasApp(tk.Tk):
 
         copy_iban = ttk.Button(payment, text="IBAN'ı Kopyala", command=copy_payment_iban)
         copy_iban.pack(side="left", padx=6)
+        balance = ttk.Label(win, wraplength=720)
+        balance.pack(fill="x", padx=8, pady=(0, 8))
         tree = self._tree(win, ("id", "tarih", "tur", "donem", "tutar", "yontem", "aciklama"),
                           ("ID", "Tarih", "İşlem Türü", "Dönem", "Tutar TL", "Ödeme Yöntemi", "Açıklama"),
                           (55, 95, 115, 95, 100, 120, 240))
-
-        balance = ttk.Label(bar)
-        balance.pack(side="right", padx=8)
 
         def refresh():
             with connect() as db:
@@ -4071,7 +4078,8 @@ class HoytasApp(tk.Tk):
                 win.title(f"Personel Kartı - {account[0]}")
                 iban_value.set(account[1])
             copy_iban.state(["!disabled"] if iban_value.get() else ["disabled"])
-            balance.configure(text=f"Kalan avans: {display_advance(sum(row[3] for row in advances))} TL")
+            balance.configure(text=advance_summary(advances))
+            offset_button.state(["!disabled"] if any(row[3] > 0 for row in advances) else ["disabled"])
             self.fill_tree(tree, rows)
 
         def edit_payment():
@@ -4084,13 +4092,14 @@ class HoytasApp(tk.Tk):
             self.add_maas_odeme(personel_id, kind)
             refresh()
 
-        for label, kind in (("Maaş", "Maaş"), ("Avans", "Nakit Avans"), ("Mesai", "Mesai"), ("Kesinti", "Kesinti")):
+        for label, kind in (("Maaş Öde", "Maaş"), ("Avans Ver", "Nakit Avans"), ("Mesai", "Mesai"), ("Kesinti", "Kesinti")):
             ttk.Button(bar, text=label, command=lambda selected_kind=kind: add(selected_kind)).pack(side="left", padx=(0, 6))
         def offset_advance():
             self.add_advance_offset(personel_id)
             refresh()
 
-        ttk.Button(bar, text="Avans Mahsup Et", command=offset_advance).pack(side="left", padx=(0, 6))
+        offset_button = ttk.Button(bar, text="Avansı Maaştan Düş", command=offset_advance)
+        offset_button.pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Puantaj", command=lambda: self.show_puantaj(personel_id, refresh)).pack(side="left")
         ttk.Button(bar, text="Yenile", command=refresh).pack(side="right")
         tree._undo_table = "maas_odeme"
@@ -4744,7 +4753,7 @@ class HoytasApp(tk.Tk):
         payment_fields = {}
         body = ttk.Frame(win, padding=16); body.pack(fill="both", expand=True)
         if title == "Avans Mahsup Et":
-            ttk.Label(body, text="Mahsup avans bakiyesini düşürür. Maaş ödemesine personele fiilen ödenen net tutarı yazın.",
+            ttk.Label(body, text="Buraya maaştan düşülen tutarı girin. Personele ödediğiniz net tutarı Maaş Öde ile kaydedin.",
                       foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
         elif title != "Yeni Beton Satışı":
             ttk.Label(body, text="Bilgileri kontrol edin. Cari alanında serbestçe yazabilir, önerileri ok tuşuyla açabilirsiniz.",
@@ -5099,12 +5108,16 @@ class HoytasApp(tk.Tk):
         ttk.Button(row,text="Sil",command=lambda:self.delete_selected(self.stok_hareket_tree,"stok_hareket")).pack(side="right")
         # Maaş ödemeleri
         bar=ttk.Frame(self.maas_tab); bar.pack(fill="x")
-        ttk.Label(bar,text="Personel Maaş Ödemeleri",font=("Segoe UI",15,"bold")).pack(side="left")
-        ttk.Button(bar,text="Yeni Maaş Ödemesi",command=self.add_maas_odeme).pack(side="right")
-        ttk.Button(bar,text="Avans Mahsup Et",command=self.add_advance_offset).pack(side="right", padx=6)
+        ttk.Label(bar,text="Personel Maaş ve Avans",font=("Segoe UI",15,"bold")).pack(side="left")
+        ttk.Button(bar,text="Maaş Öde",command=lambda: self.add_maas_odeme(kind="Maaş")).pack(side="right")
+        ttk.Button(bar,text="Avansı Maaştan Düş",command=self.add_advance_offset).pack(side="right", padx=6)
+        ttk.Button(bar,text="Avans Ver",command=lambda: self.add_maas_odeme(kind="Nakit Avans")).pack(side="right")
+        self.maas_avans_ozet = ttk.Label(self.maas_tab, wraplength=720)
+        self.maas_avans_ozet.pack(fill="x", pady=6)
         self.maas_tree=self._tree(self.maas_tab,("id","tarih","personel","islem_turu","donem","tutar","yontem","aciklama"),("ID","Tarih","Personel","İşlem Türü","Dönem","Tutar TL","Yöntem","Açıklama"),(45,110,200,120,100,120,120,280))
         row=ttk.Frame(self.maas_tab); row.pack(fill="x",pady=6)
         ttk.Button(row,text="Düzenle",command=lambda:self.edit_selected(self.maas_tree,"maas_odeme")).pack(side="left")
+        ttk.Button(row,text="Mesai / Kesinti",command=self.add_maas_odeme).pack(side="left", padx=6)
         ttk.Button(row,text="Sil",command=lambda:self.delete_selected(self.maas_tree,"maas_odeme")).pack(side="right")
         # Banka hareketleri
         bar=ttk.Frame(self.banka_tab); bar.pack(fill="x")
@@ -5145,7 +5158,7 @@ class HoytasApp(tk.Tk):
         if not advances:
             return messagebox.showinfo("Avans mahsubu", "Mahsup edilecek açık avans yok.", parent=self)
         choices = {f"#{aid} | {name} | {display_date(day)} | Kalan {display_advance(cents)} TL": aid
-                   for aid, day, name, cents in advances}
+                   for aid, day, name, cents, _ in advances}
         data = self.prompt("Avans Mahsup Et", [
             ("avans", "Açık avans", "combo", list(choices)),
             ("tarih", "Mahsup tarihi", "entry", None),
@@ -6398,6 +6411,8 @@ class HoytasApp(tk.Tk):
         if page is None or page == str(self.maas_tab):
             if hasattr(self,"maas_tree"):
                 self.fill_tree(self.maas_tree,c.execute("SELECT m.id,m.tarih,COALESCE(p.ad,''),COALESCE(m.islem_turu,'Maaş'),m.donem,printf('%.2f',m.tutar),COALESCE(m.yontem,''),CASE WHEN m.avans_id IS NULL THEN COALESCE(m.aciklama,'') ELSE 'Avans #' || m.avans_id || ' · ' || COALESCE(m.aciklama,'') END FROM maas_odeme m LEFT JOIN personel p ON p.id=m.personel_id ORDER BY m.tarih ASC,m.id ASC").fetchall())
+                advances = c.execute(ADVANCE_BALANCES + " GROUP BY a.id").fetchall()
+                self.maas_avans_ozet.configure(text=advance_summary(advances))
         if page is None or page == str(self.banka_tab):
             if hasattr(self,"banka_tree"):
                 self.fill_tree(self.banka_tree,c.execute("SELECT id,tarih,banka,COALESCE(hesap,''),yon,karsi_taraf,COALESCE(aciklama,''),printf('%.2f',tutar) FROM banka_hareket ORDER BY tarih ASC,id ASC").fetchall())

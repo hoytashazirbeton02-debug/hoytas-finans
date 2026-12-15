@@ -1,4 +1,4 @@
-"""Read-only comparison before sharing tables that were local in v97."""
+"""Compare local records before moving two HOYTAŞ computers to shared storage."""
 import argparse
 from contextlib import closing
 from pathlib import Path
@@ -7,7 +7,10 @@ import sqlite3
 from hybrid_identity import replica_slot
 
 
-LOCAL_TABLES = ("personel", "maas_odeme", "stok", "stok_hareket")
+LOCAL_TABLES = (
+    "personel", "maas_odeme", "personel_odeme_bilgisi", "personel_puantaj",
+    "puantaj_onay", "stok", "stok_hareket",
+)
 
 
 def open_snapshot(path):
@@ -20,7 +23,8 @@ def compare(first, second):
         db.execute("BEGIN")
         if replica_slot(db) is None:
             raise ValueError("Canlı HOYTAŞ profili gerekli.")
-        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        if (db.execute("PRAGMA quick_check").fetchall() != [("ok",)]
+                or db.execute("PRAGMA foreign_key_check").fetchone()):
             raise ValueError("Veritabanı bütünlük kontrolünden geçmedi.")
     if replica_slot(first) != 1 or replica_slot(second) == 1:
         raise ValueError("Önce birinci, ardından ikinci bilgisayarın veritabanını seçin.")
@@ -31,8 +35,9 @@ def compare(first, second):
         second_schema = second.execute(f"PRAGMA table_info({table})").fetchall()
         if not first_schema or first_schema != second_schema:
             raise ValueError(f"{table}: iki bilgisayarda aynı veritabanı şeması gerekli.")
-        left = {row[0]: row[1:] for row in first.execute(f"SELECT id, * FROM {table}")}
-        right = {row[0]: row[1:] for row in second.execute(f"SELECT id, * FROM {table}")}
+        key = "personel_id" if table == "personel_odeme_bilgisi" else "id"
+        left = {row[0]: row[1:] for row in first.execute(f"SELECT {key}, * FROM {table}")}
+        right = {row[0]: row[1:] for row in second.execute(f"SELECT {key}, * FROM {table}")}
         same_ids = left.keys() & right.keys()
         conflicts = sum(left[key] != right[key] for key in same_ids)
         result[table] = (len(left), len(right), len(left.keys() - right.keys()),
