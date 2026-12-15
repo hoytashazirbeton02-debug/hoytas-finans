@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
+      - 'test_advance_offset.py'
       - 'DEGISIKLIKLER_v*.txt'
       - 'Baslat.vbs'
       - 'Baslat.bat'

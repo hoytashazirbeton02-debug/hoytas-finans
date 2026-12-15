@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ class AdvanceOffsetTests(unittest.TestCase):
                 db.execute("""INSERT INTO maas_odeme(id,tarih,personel_id,donem,tutar,islem_turu)
                     VALUES(1,'2026-12-01',1,'2026-12',1000,'Nakit Avans'),
                           (2,'2026-12-01',1,'2026-12',50,'Kesinti')""")
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 for trigger, in db.execute("""SELECT name FROM sqlite_master WHERE type='trigger' AND
                     (name LIKE 'maas_avans_%' OR name LIKE 'audit_maas_odeme_%')""").fetchall():
                     db.execute(f"DROP TRIGGER {trigger}")
