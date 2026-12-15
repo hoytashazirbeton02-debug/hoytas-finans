@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 151
+APP_VERSION = 152
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -5114,10 +5114,12 @@ class HoytasApp(tk.Tk):
         ttk.Button(bar,text="Avans Ver",command=lambda: self.add_maas_odeme(kind="Nakit Avans")).pack(side="right")
         self.maas_avans_ozet = ttk.Label(self.maas_tab, wraplength=720)
         self.maas_avans_ozet.pack(fill="x", pady=6)
+        if os.environ.get("HOYTAS_HYBRID_CAPTURE") == "1":
+            ttk.Label(self.maas_tab, text="Maaş ve avans kayıtları bu bilgisayarda tutulur.").pack(anchor="w")
         self.maas_tree=self._tree(self.maas_tab,("id","tarih","personel","islem_turu","donem","tutar","yontem","aciklama"),("ID","Tarih","Personel","İşlem Türü","Dönem","Tutar TL","Yöntem","Açıklama"),(45,110,200,120,100,120,120,280))
         row=ttk.Frame(self.maas_tab); row.pack(fill="x",pady=6)
         ttk.Button(row,text="Düzenle",command=lambda:self.edit_selected(self.maas_tree,"maas_odeme")).pack(side="left")
-        ttk.Button(row,text="Mesai / Kesinti",command=self.add_maas_odeme).pack(side="left", padx=6)
+        ttk.Button(row,text="Diğer Personel İşlemleri",command=self.add_maas_odeme).pack(side="left", padx=6)
         ttk.Button(row,text="Sil",command=lambda:self.delete_selected(self.maas_tree,"maas_odeme")).pack(side="right")
         # Banka hareketleri
         bar=ttk.Frame(self.banka_tab); bar.pack(fill="x")

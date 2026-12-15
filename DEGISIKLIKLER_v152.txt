@@ -1,0 +1,7 @@
+HOYTAŞ v152
+
+Personel maaş ve avans ekranı
+- Avans Ver, Avansı Maaştan Düş ve Maaş Öde işlemleri ayrı düğmelerden açılır.
+- Verilen, maaştan düşülen ve kalan avans tutarları gösterilir.
+- Canlı kullanımda maaş ve avans kayıtlarının yerel tutulduğu ekranda belirtilir.
+- Eski başlangıç kayıtları, avans bağlantısı alanı eklenmeden önce alınmış olsa da açılabilir.
