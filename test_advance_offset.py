@@ -51,3 +51,82 @@ class AdvanceOffsetTests(unittest.TestCase):
                 reverse_operation(db, selected_operation(db, "maas_odeme", offset, "", admin=True))
                 self.assertEqual(db.execute(hoytas.ADVANCE_BALANCES + " GROUP BY a.id").fetchone()[3], 35025)
                 self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+
+def verify_desktop():
+    h = hoytas
+    assert h.ISOLATED_PROFILE_DIR
+
+    def descendants(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    def button(parent, caption):
+        return next(w for w in descendants(parent) if isinstance(w, h.ttk.Button)
+                    and w.cget("text") == caption)
+
+    with h.connect() as db:
+        employee = db.execute("INSERT INTO personel(ad) VALUES('Avans Test')").lastrowid
+        db.execute("""INSERT INTO maas_odeme(tarih,personel_id,donem,tutar,islem_turu)
+            VALUES('2026-01-01',?,'2026-01',1000,'Nakit Avans')""", (employee,))
+    with patch.object(h.HoytasApp, "_ensure_admin_and_login",
+                      lambda app: setattr(app, "current_user", {"username": "Test", "role": "Yönetici"})), \
+            patch.object(h.HoytasApp, "check_for_updates_silent"):
+        app = h.HoytasApp()
+    errors = []
+    app.report_callback_exception = lambda *error: errors.append(error)
+
+    def submit(amount):
+        modal = next(w for w in app.winfo_children() if isinstance(w, h.tk.Toplevel)
+                     and w.title() == "Avans Mahsup Et")
+        try:
+            form = next(w for w in modal.winfo_children() if isinstance(w, h.ttk.Frame))
+            entry, = form.grid_slaves(row=4, column=1)
+            entry.insert(0, amount)
+            button(modal, "Kaydet").invoke()
+        finally:
+            if modal.winfo_exists():
+                modal.destroy()
+
+    try:
+        app.update()
+        with patch.object(h.messagebox, "showerror") as showerror:
+            app._open_module(app.maas_tab)
+            app.update()
+            app.after(25, submit, "350,25")
+            button(app.maas_tab, "Avans Mahsup Et").invoke()
+            app._refresh_from_button()
+            assert any(app.maas_tree.set(row, "islem_turu") == "Avans Mahsubu"
+                       for row in app.maas_tree.get_children())
+
+            app._open_module(app.personel_tab)
+            app.update()
+            app._refresh_from_button()
+            app.personel_tree.selection_set(app.personel_tree.get_children()[0])
+            app.show_personel_karti()
+            card = next(w for w in app.winfo_children() if isinstance(w, h.tk.Toplevel)
+                        and w.title() == "Personel Kartı - Avans Test")
+            assert any("649,75 TL" in w.cget("text") for w in descendants(card)
+                       if isinstance(w, h.ttk.Label))
+            app.after(25, submit, "649,75")
+            button(card, "Avans Mahsup Et").invoke()
+            assert any("0,00 TL" in w.cget("text") for w in descendants(card)
+                       if isinstance(w, h.ttk.Label))
+            showerror.assert_not_called()
+        assert not errors, errors
+        with h.connect() as db:
+            assert db.execute("SELECT tutar FROM maas_odeme WHERE avans_id IS NOT NULL ORDER BY id").fetchall() == [
+                (350.25,), (649.75,)
+            ]
+    finally:
+        app.destroy()
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--desktop" in sys.argv:
+        verify_desktop()
+    else:
+        unittest.main()

@@ -1,0 +1,7 @@
+HOYTAŞ Finans v151
+
+- Personel Kartı ve Maaş Ödemeleri ekranlarından kısmi veya tam avans mahsubu.
+- Personel kartında kalan avans, hareket listesinde mahsup ve bağlı avans numarası.
+- Veritabanında fazla mahsup, farklı personele ilişkilendirme ve bağlı avansın silinmesine karşı koruma.
+- Şema yükseltmesi öncesi doğrulanmış yedek ve sağlık kontrolünde avans bağlantılarının denetimi.
+- Mahsup, avans bakiyesini düşürür. Maaş ödemesine fiilen ödenen net tutarı girin.
