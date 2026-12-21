@@ -50,6 +50,29 @@ class MembershipClient:
     def approve(self, session, username):
         return self._call("approve", {"username": username}, session)
 
+    def users(self, session):
+        return self._call("users", token=session)["users"]
+
+    def audit(self, session):
+        return self._call("audit", token=session)["events"]
+
+    def change_password(self, session, old_password, new_password):
+        return self._call("change-password", {"old_password": old_password, "new_password": new_password}, session)
+
+    def reset_password(self, session, username, new_password):
+        return self._call("reset-password", {"username": username, "new_password": new_password}, session)
+
+    def update_user(self, session, username, *, role=None, state=None):
+        body = {"username": username}
+        if role is not None:
+            body["role"] = role
+        if state is not None:
+            body["state"] = state
+        return self._call("update-user", body, session)
+
+    def delete_user(self, session, username):
+        return self._call("delete-user", {"username": username}, session)
+
     def publish_baseline(self, session, baseline):
         return self._call("baseline", baseline, session)
 
