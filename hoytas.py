@@ -3025,17 +3025,17 @@ class HoytasApp(tk.Tk):
             r[2] == filter_value.get() or
             (filter_value.get() == "Diğer kayıtlar" and r[2] not in ("Borç", "Alacak")))
         picker.bind("<<ComboboxSelected>>", lambda _event: self._apply_tree_search(mt))
-        detail = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
+        movement_detail_label = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
                            wraplength=900, padding=(8, 5))
-        detail.pack(fill="x", pady=(4, 0))
-        mf.bind("<Configure>", lambda event: detail.configure(wraplength=max(250, event.width - 24)), add="+")
+        movement_detail_label.pack(fill="x", pady=(4, 0))
+        mf.bind("<Configure>", lambda event: movement_detail_label.configure(wraplength=max(250, event.width - 24)), add="+")
         def selected_detail(_event=None):
             ids = mt.selection()
             if not ids:
-                detail.configure(text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.")
+                movement_detail_label.configure(text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.")
                 return
             row = mt.item(ids[0], "values")
-            detail.configure(text=f"Fiş No {row[0]} | {row[3]} | {row[4]} | Ödeme: {row[5]}")
+            movement_detail_label.configure(text=f"Fiş No {row[0]} | {row[3]} | {row[4]} | Ödeme: {row[5]}")
         mt.bind("<<TreeviewSelect>>", selected_detail, add="+")
         movement_summary = ttk.Label(mf, style="CariSummary.TLabel", padding=(8, 6))
         movement_summary.pack(fill="x", pady=(4, 0))
