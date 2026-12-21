@@ -31,6 +31,9 @@ class Memberships:
                 state text NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
                 approved_by text REFERENCES hybrid_member(username)
             )""")
+            db.execute("ALTER TABLE hybrid_member DROP CONSTRAINT IF EXISTS hybrid_member_state_check")
+            db.execute("""ALTER TABLE hybrid_member ADD CONSTRAINT hybrid_member_state_check
+                CHECK (state IN ('pending', 'active', 'disabled'))""")
             db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_session (
                 digest bytea PRIMARY KEY,
                 username text NOT NULL REFERENCES hybrid_member(username),
