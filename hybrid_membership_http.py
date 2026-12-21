@@ -41,6 +41,10 @@ class MembershipHTTP:
         if (path, writing) not in {
             ("/membership/request", True), ("/membership/login", True), ("/membership/setup", True),
             ("/membership/pending", False), ("/membership/approve", True),
+            ("/membership/users", False), ("/membership/audit", False),
+            ("/membership/create-invitation", True),
+            ("/membership/change-password", True), ("/membership/reset-password", True),
+            ("/membership/update-user", True), ("/membership/delete-user", True),
         }:
             return 404, {}
         auth = handler.headers.get("Authorization", "")
@@ -51,7 +55,7 @@ class MembershipHTTP:
             data = {}
             if writing:
                 data = handler.read_json(4096)
-                if not isinstance(data, dict) or not isinstance(data.get("username"), str):
+                if not isinstance(data, dict) or (path not in ("/membership/change-password", "/membership/create-invitation") and not isinstance(data.get("username"), str)):
                     return 400, {"code": "invalid_request"}
             if path in ("/membership/request", "/membership/login", "/membership/setup") and not isinstance(data.get("password"), str):
                 return 400, {"code": "invalid_request"}
@@ -61,14 +65,33 @@ class MembershipHTTP:
                 self.memberships.bootstrap_admin(data["username"], data["password"])
                 return 201, {"status": "active"}
             if path == "/membership/request":
-                if not compare_digest(token.encode("utf-8"), self.invitation):
-                    return 403, {"code": "invitation_required"}
-                self.memberships.request(data["username"], data["password"])
+                if compare_digest(token.encode("utf-8"), self.invitation):
+                    self.memberships.request(data["username"], data["password"])
+                else:
+                    self.memberships.request_with_invitation(data["username"], data["password"], token)
                 return 202, {"status": "pending"}
             if path == "/membership/login":
                 session = self.memberships.login(data["username"], data["password"])
                 return 200, {"session": session, "role": self.memberships.session_role(session),
                              "username": user_key(data["username"])}
+            if path == "/membership/create-invitation":
+                return 201, {"invitation": self.memberships.create_invitation(token)}
+            if path == "/membership/users":
+                return 200, {"users": self.memberships.list_users(token)}
+            if path == "/membership/audit":
+                return 200, {"events": self.memberships.audit(token)}
+            if path == "/membership/change-password":
+                self.memberships.change_password(token, data["old_password"], data["new_password"])
+                return 200, {"status": "changed"}
+            if path == "/membership/reset-password":
+                self.memberships.reset_password(token, data["username"], data["new_password"])
+                return 200, {"status": "reset"}
+            if path == "/membership/update-user":
+                self.memberships.update_user(token, data["username"], role=data.get("role"), state=data.get("state"))
+                return 200, {"status": "updated"}
+            if path == "/membership/delete-user":
+                self.memberships.delete_user(token, data["username"])
+                return 200, {"status": "deleted"}
             if path == "/membership/pending":
                 return 200, {"pending": self.memberships.pending(token)}
             if self.memberships.approve(token, data["username"]):
@@ -98,8 +121,6 @@ class MembershipHTTP:
             if result is None:
                 return 409, {"code": "baseline_unavailable"}
             return 200, result
-        except RequestError as error:
-            return error.status, {"code": "invalid_request"}
         except PermissionError:
             return 403, {"code": "access_denied"}
         except (ValueError, TypeError, KeyError):
