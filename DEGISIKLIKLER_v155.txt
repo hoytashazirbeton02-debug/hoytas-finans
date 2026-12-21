@@ -1,0 +1,7 @@
+HOYTAŞ Finans v155
+
+- Merkezi kullanıcı yönetimi: kullanıcıları görüntüleme, yetki ve hesap durumu düzenleme.
+- Yönetici tarafından şifre sıfırlama, kullanıcı silme ve işlem denetim kaydı.
+- Tek kullanımlık davet kodu oluşturma ve üyelik başvurusu.
+- Mevcut cari, beton, fatura ve finans kayıtları korunur.
+- Neon üzerinden ortak üyelik yönetimi; iki bilgisayar için mevcut senkronizasyon akışı korunur.
