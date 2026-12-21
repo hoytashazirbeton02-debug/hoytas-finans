@@ -59,6 +59,15 @@ class MembershipClient:
     def audit(self, session):
         return self._call("audit", token=session)["events"]
 
+    def set_recovery(self, session, password, question, answer):
+        return self._call("set-recovery", {"password": password, "question": question, "answer": answer}, session)
+
+    def recovery_question(self, username):
+        return self._call("recovery-question", {"username": username})["question"]
+
+    def recover_password(self, username, answer, new_password):
+        return self._call("recover-password", {"username": username, "answer": answer, "new_password": new_password})
+
     def change_password(self, session, old_password, new_password):
         return self._call("change-password", {"old_password": old_password, "new_password": new_password}, session)
 
