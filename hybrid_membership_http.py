@@ -45,17 +45,19 @@ class MembershipHTTP:
             ("/membership/create-invitation", True),
             ("/membership/change-password", True), ("/membership/reset-password", True),
             ("/membership/update-user", True), ("/membership/delete-user", True),
+            ("/membership/set-recovery", True), ("/membership/recovery-question", True),
+            ("/membership/recover-password", True),
         }:
             return 404, {}
         auth = handler.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
-        if path in ("/membership/login", "/membership/request", "/membership/setup") and not self.allow_attempt(handler.client_address[0]):
+        if path in ("/membership/login", "/membership/request", "/membership/setup", "/membership/recovery-question", "/membership/recover-password") and not self.allow_attempt(handler.client_address[0]):
             return 429, {"code": "try_later"}
         try:
             data = {}
             if writing:
                 data = handler.read_json(4096)
-                if not isinstance(data, dict) or (path not in ("/membership/change-password", "/membership/create-invitation") and not isinstance(data.get("username"), str)):
+                if not isinstance(data, dict) or (path not in ("/membership/change-password", "/membership/create-invitation", "/membership/set-recovery") and not isinstance(data.get("username"), str)):
                     return 400, {"code": "invalid_request"}
             if path in ("/membership/request", "/membership/login", "/membership/setup") and not isinstance(data.get("password"), str):
                 return 400, {"code": "invalid_request"}
@@ -74,6 +76,14 @@ class MembershipHTTP:
                 session = self.memberships.login(data["username"], data["password"])
                 return 200, {"session": session, "role": self.memberships.session_role(session),
                              "username": user_key(data["username"])}
+            if path == "/membership/set-recovery":
+                self.memberships.set_recovery(token, data["password"], data["question"], data["answer"])
+                return 200, {"status": "configured"}
+            if path == "/membership/recovery-question":
+                return 200, {"question": self.memberships.recovery_question(data["username"])}
+            if path == "/membership/recover-password":
+                self.memberships.recover_password(data["username"], data["answer"], data["new_password"])
+                return 200, {"status": "recovered"}
             if path == "/membership/create-invitation":
                 return 201, {"invitation": self.memberships.create_invitation(token)}
             if path == "/membership/users":
