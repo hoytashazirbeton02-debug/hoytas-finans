@@ -31,11 +31,14 @@ class Memberships:
                 state text NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
                 approved_by text REFERENCES hybrid_member(username)
             )""")
-            # Legacy tables may be owned by another role; never ALTER them at startup.
-            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_disabled (
-                username text PRIMARY KEY,
-                disabled_at timestamptz NOT NULL DEFAULT now()
-            )""")
+            # Migrate older databases once; avoid an ACCESS EXCLUSIVE lock on every startup.
+            constraint = db.execute("""SELECT pg_get_constraintdef(c.oid)
+                FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+                WHERE t.relname='hybrid_member' AND c.conname='hybrid_member_state_check'""").fetchone()
+            if constraint and "'disabled'" not in constraint[0]:
+                db.execute("ALTER TABLE hybrid_member DROP CONSTRAINT hybrid_member_state_check")
+                db.execute("""ALTER TABLE hybrid_member ADD CONSTRAINT hybrid_member_state_check
+                    CHECK (state IN ('pending', 'active', 'disabled'))""")
             db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_session (
                 digest bytea PRIMARY KEY,
                 username text NOT NULL REFERENCES hybrid_member(username),
@@ -79,10 +82,7 @@ class Memberships:
         with self.connect() as db:
             self._administrator(db, token)
             return [{"username": r[0], "role": r[1], "state": r[2]} for r in db.execute(
-                """SELECT m.username,m.role,
-                    CASE WHEN d.username IS NOT NULL THEN 'disabled' ELSE m.state END
-                    FROM hybrid_member m LEFT JOIN hybrid_member_disabled d ON d.username=m.username
-                    ORDER BY m.username""").fetchall()]
+                "SELECT username,role,state FROM hybrid_member ORDER BY username").fetchall()]
 
     def _record_management(self, db, actor, action, target):
         db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_audit (
@@ -99,6 +99,64 @@ class Memberships:
                 target text NOT NULL, changed_at timestamptz NOT NULL DEFAULT now())""")
             return [{"actor": r[0], "action": r[1], "target": r[2], "date": str(r[3])}
                     for r in db.execute("SELECT actor,action,target,changed_at FROM hybrid_member_audit ORDER BY id DESC LIMIT 200").fetchall()]
+
+
+    def set_recovery(self, token, password, question, answer):
+        if not isinstance(question, str) or not 8 <= len(question.strip()) <= 160:
+            raise ValueError("Invalid recovery question")
+        if not isinstance(answer, str) or not 8 <= len(answer.strip()) <= 128:
+            raise ValueError("Invalid recovery answer")
+        with self.connect() as db:
+            username, _ = self._session_account(db, token)
+            row = db.execute("SELECT salt,password_hash FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if not compare_digest(password_hash(password, row[0]), row[1]):
+                raise PermissionError("Invalid password")
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            salt = secrets.token_bytes(16)
+            digest = password_hash(answer.strip().casefold(), salt)
+            db.execute("""INSERT INTO hybrid_member_recovery(username,question,salt,answer_hash)
+                VALUES (%s,%s,%s,%s) ON CONFLICT(username) DO UPDATE
+                SET question=excluded.question,salt=excluded.salt,answer_hash=excluded.answer_hash""",
+                (username,question.strip(),salt,digest))
+            self._record_management(db, username, "recovery_configured", username)
+
+    def recovery_question(self, username):
+        username = user_key(username)
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            row = db.execute("""SELECT r.question FROM hybrid_member_recovery r
+                JOIN hybrid_member m USING(username) WHERE r.username=%s AND m.state='active'""",
+                (username,)).fetchone()
+            return row[0] if row else None
+
+    def recover_password(self, username, answer, new_password):
+        username = user_key(username)
+        if not isinstance(answer, str) or not 8 <= len(answer.strip()) <= 128:
+            raise ValueError("Invalid recovery answer")
+        if not isinstance(new_password, str) or not 12 <= len(new_password) <= 128:
+            raise ValueError("Invalid password")
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            row = db.execute("""SELECT r.salt,r.answer_hash FROM hybrid_member_recovery r
+                JOIN hybrid_member m USING(username)
+                WHERE r.username=%s AND m.state='active' FOR UPDATE OF r""",
+                (username,)).fetchone()
+            salt = row[0] if row else bytes(16)
+            digest = password_hash(answer.strip().casefold(), salt)
+            if row is None or not compare_digest(digest, row[1]):
+                raise PermissionError("Invalid recovery answer")
+            new_salt = secrets.token_bytes(16)
+            db.execute("UPDATE hybrid_member SET salt=%s,password_hash=%s WHERE username=%s",
+                       (new_salt,password_hash(new_password,new_salt),username))
+            db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            db.execute("DELETE FROM hybrid_member_recovery WHERE username=%s", (username,))
+            self._record_management(db, username, "password_recovered", username)
 
     def change_password(self, token, old_password, new_password):
         if not 12 <= len(new_password) <= 128:
@@ -151,11 +209,7 @@ class Memberships:
                 if count <= 1:
                     raise PermissionError("Last administrator must remain active")
             db.execute("UPDATE hybrid_member SET role=%s,state=%s WHERE username=%s",
-                       (next_role, "active" if next_state == "disabled" else next_state, username))
-            if next_state == "disabled":
-                db.execute("INSERT INTO hybrid_member_disabled(username) VALUES (%s) ON CONFLICT DO NOTHING", (username,))
-            elif state == "active":
-                db.execute("DELETE FROM hybrid_member_disabled WHERE username=%s", (username,))
+                       (next_role,next_state,username))
             if next_role != row[0] or next_state != "active":
                 db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
             self._record_management(db, actor, "user_updated", username)
@@ -175,7 +229,6 @@ class Memberships:
                 if count <= 1:
                     raise PermissionError("Last administrator must remain active")
             db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
-            db.execute("DELETE FROM hybrid_member_disabled WHERE username=%s", (username,))
             db.execute("UPDATE hybrid_member SET approved_by=NULL WHERE approved_by=%s", (username,))
             db.execute("DELETE FROM hybrid_member WHERE username=%s", (username,))
             self._record_management(db, actor, "user_deleted", username)
@@ -215,7 +268,7 @@ class Memberships:
             digest = password_hash(password, row[0] if row else bytes(16))
             if row is None or not compare_digest(digest, row[1]):
                 raise PermissionError("Invalid credentials")
-            if row[2] != "active" or db.execute("SELECT 1 FROM hybrid_member_disabled WHERE username=%s", (user_key(username),)).fetchone():
+            if row[2] != "active":
                 raise PermissionError("Membership awaits administrator approval")
             token = secrets.token_urlsafe(32)
             key = sha256(token.encode("ascii")).digest()
@@ -259,7 +312,7 @@ class Memberships:
         key = sha256(token.encode("ascii")).digest()
         row = db.execute("""
             SELECT m.username, m.role FROM hybrid_member_session s JOIN hybrid_member m USING (username)
-            WHERE s.digest=%s AND s.expires_at>now() AND m.state='active' AND NOT EXISTS (SELECT 1 FROM hybrid_member_disabled d WHERE d.username=m.username)
+            WHERE s.digest=%s AND s.expires_at>now() AND m.state='active'
         """, (key,)).fetchone()
         if row is None:
             raise PermissionError("Administrator session required")
