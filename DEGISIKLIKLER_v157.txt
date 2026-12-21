@@ -1,0 +1,9 @@
+HOYTAŞ v157 — 21.12.2026
+- Tedarikçi listesi ve tarih sıralı alışveriş/ödeme ekstresi ayrı paneller.
+- İşlem tarihi, kategori, malzeme/hizmet açıklaması, ödeme şekli, borç, alacak ve yürüyen bakiye.
+- Tarih aralığı, işlem türü ve açıklama araması; filtre bakiye geçmişini değiştirmez.
+- Alışverişte açıklama zorunlu; isteğe bağlı fiş/fatura no açıklamaya eklenir.
+- Güvenli alışveriş düzenleme; bağlantılı ödemeler bu ekranda değiştirilemez.
+- Tedarikçiye özel PDF, yazdırma ve Excel önizleme/dökümü.
+- Mevcut veritabanı şeması, canlı işlemler ve v156 giriş altyapısı korunur.
+- Yayın, Windows otomatik testlerinden başarılı geçmesi koşuluyla dağıtıma alınır.
