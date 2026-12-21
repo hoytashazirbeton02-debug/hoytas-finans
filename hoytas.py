@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 156
+APP_VERSION = 157
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1379,6 +1379,34 @@ def _restore_desktop_shortcut_after_update(program_dir):
     # /silent argümanı başarı mesajını bastırır; kısayol yine oluşturulur.
     subprocess.Popen([wscript, script, "/silent"], cwd=program_dir, close_fds=True,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def supplier_history_rows(records, start="", end="", category="Tümü"):
+    """Compute balance across all postings before applying display filters."""
+    def day_key(record):
+        text = str(record[1] or "")
+        try:
+            return normalize_date(text[:10])
+        except ValueError:
+            return text
+    balance = Decimal(0)
+    result = []
+    for rid, day, kind, group, description, method, amount in sorted(records, key=lambda r: (day_key(r), r[0])):
+        if kind not in ("Borç", "Alacak"):
+            continue
+        value = Decimal(str(amount or 0))
+        debt, paid = (value, Decimal(0)) if kind == "Borç" else (Decimal(0), value)
+        balance += debt - paid
+        key = day_key((rid, day))
+        if (start and key < start) or (end and key > end):
+            continue
+        classification = ("Çarşı-Pazar" if group == "Çarşı-Pazar Alışverişi" and kind == "Borç"
+                          else "Sanayi" if group == "Sanayi Alışverişi" and kind == "Borç"
+                          else "Ödeme / Alacak" if kind == "Alacak" else "Diğer")
+        if category != "Tümü" and category != classification:
+            continue
+        result.append((rid, day, kind, group, description or group or "Açıklama girilmemiş", method, debt, paid, balance))
+    return result
 
 
 class HoytasApp(tk.Tk):
@@ -3946,32 +3974,61 @@ class HoytasApp(tk.Tk):
                 break
 
     def _build_alisveris_cari(self):
-        bar=ttk.Frame(self.alisveris_cari_tab); bar.pack(fill="x")
-        ttk.Label(bar,text="Çarşı-Pazar ve Sanayi Alışverişleri",font=("Segoe UI",16,"bold")).pack(side="left")
-        ttk.Button(bar,text="Yeni Tedarikçi Cari",command=self.add_tedarikci_cari).pack(side="right")
-        ttk.Label(self.alisveris_cari_tab,
-            text="Alışverişleri tedarikçi carisine borç yazın; ödeme yaptığınızda aynı carinin bakiyesi otomatik azalır.",
-            foreground="#53645A").pack(anchor="w",pady=(8,6))
+        page = self.alisveris_cari_tab
+        bar = ttk.Frame(page); bar.pack(fill="x")
+        ttk.Label(bar, text="Tedarikçi Cari | Alışveriş ve Ödemeler", font=("Segoe UI",16,"bold")).pack(side="left")
+        ttk.Button(bar, text="Yeni Tedarikçi Cari", command=self.add_tedarikci_cari).pack(side="right")
+        actions = ttk.Frame(page); actions.pack(fill="x", pady=(6, 2))
+        ttk.Button(actions, text="Çarşı-Pazar Alışverişi Ekle", command=lambda: self.add_supplier_purchase("Çarşı-Pazar Alışverişi")).pack(side="left")
+        ttk.Button(actions, text="Sanayi Alışverişi Ekle", command=lambda: self.add_supplier_purchase("Sanayi Alışverişi")).pack(side="left", padx=6)
+        ttk.Button(actions, text="Tedarikçiye Ödeme Yap", command=lambda: self._offer_payment_receipt("movement", self.pay_supplier())).pack(side="left")
+        ttk.Button(actions, text="Ödeme Makbuzları", command=self._supplier_payment_receipts).pack(side="left", padx=6)
+        ttk.Button(actions, text="Listeyi Yenile", command=self.refresh_alisveris_cari).pack(side="right")
+        summary = ttk.LabelFrame(page, text="Tedarikçiler", padding=5)
+        summary.pack(fill="both", expand=True, pady=(5, 3))
         self.alisveris_tree = self._tree(
-            self.alisveris_cari_tab,
-            ("id", "cari", "aciklama", "borc", "alacak", "bakiye"),
-            ("ID", "Tedarikçi Cari", "Alınan Malzeme / Hizmet", "Toplam Borç (TL)", "Ödenen (TL)", "Kalan Borç (TL)"),
-            (45, 220, 380, 130, 120, 130), show_id=False,
-            search_label="Tedarikçi veya malzeme ara:", print_title="Tedarikçi Alışveriş Özeti")
-        details = ttk.LabelFrame(self.alisveris_cari_tab, text="Alınan malzeme ve hizmetler", padding=6)
-        details.pack(fill="x", pady=(6, 0))
-        self.alisveris_aciklama = tk.Text(details, height=3, wrap="word", state="disabled")
-        scrollbar = ttk.Scrollbar(details, orient="vertical", command=self.alisveris_aciklama.yview)
-        self.alisveris_aciklama.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
-        self.alisveris_aciklama.pack(side="left", fill="both", expand=True)
+            summary, ("id", "cari", "aciklama", "borc", "alacak", "bakiye", "tarih"),
+            ("ID", "Tedarikçi Cari", "Arama Açıklaması", "Toplam Alışveriş / Borç (TL)", "Ödenen / Alacak (TL)", "Kalan Borç (TL)", "Son İşlem"),
+            (45, 300, 200, 175, 150, 150, 115), show_id=False,
+            search_label="Tedarikçi veya malzeme ara:", print_button=False)
+        self.alisveris_tree.configure(displaycolumns=("cari", "tarih", "borc", "alacak", "bakiye"), height=4)
         self.alisveris_tree.bind("<<TreeviewSelect>>", self._show_supplier_purchase_descriptions)
-        row=ttk.Frame(self.alisveris_cari_tab); row.pack(fill="x",pady=8)
-        ttk.Button(row,text="Çarşı-Pazar Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Çarşı-Pazar Alışverişi")).pack(side="left")
-        ttk.Button(row,text="Sanayi Alışverişi Ekle",command=lambda:self.add_supplier_purchase("Sanayi Alışverişi")).pack(side="left",padx=8)
-        ttk.Button(row,text="Tedarikçiye Ödeme Yap",command=lambda: self._offer_payment_receipt("movement", self.pay_supplier())).pack(side="left")
-        ttk.Button(row, text="Ödeme Makbuzları", command=self._supplier_payment_receipts).pack(side="left", padx=6)
-        ttk.Button(row,text="Listeyi Yenile",command=self.refresh_alisveris_cari).pack(side="right")
+        details = ttk.LabelFrame(page, text="Tedarikçi işlem geçmişi", padding=5)
+        details.pack(fill="both", expand=True, pady=(3, 5))
+        self.supplier_detail_label = ttk.Label(details, text="İşlemleri görmek için bir tedarikçi seçin.", font=("Segoe UI",11,"bold"))
+        self.supplier_detail_label.pack(anchor="w")
+        filters = ttk.Frame(details); filters.pack(fill="x", pady=(5, 2))
+        self.supplier_date_start = tk.StringVar(value="")
+        self.supplier_date_end = tk.StringVar(value="")
+        self.supplier_filter = tk.StringVar(value="Tümü")
+        ttk.Label(filters, text="Başlangıç").pack(side="left")
+        DateEntry(filters, textvariable=self.supplier_date_start, width=12).pack(side="left", padx=3)
+        ttk.Label(filters, text="Bitiş").pack(side="left")
+        DateEntry(filters, textvariable=self.supplier_date_end, width=12).pack(side="left", padx=3)
+        kind = ttk.Combobox(filters, textvariable=self.supplier_filter, values=("Tümü", "Çarşı-Pazar", "Sanayi", "Ödeme / Alacak", "Diğer"), width=14, state="readonly")
+        kind.pack(side="left", padx=3)
+        kind.bind("<<ComboboxSelected>>", self._show_supplier_purchase_descriptions)
+        ttk.Button(filters, text="Filtrele", command=self._show_supplier_purchase_descriptions).pack(side="left")
+        ttk.Button(filters, text="Sıfırla", command=self._reset_supplier_filters).pack(side="left", padx=4)
+        reports = ttk.Frame(details); reports.pack(fill="x", pady=3)
+        ttk.Button(reports, text="Seçili Alışverişi Düzenle", command=self._edit_supplier_purchase).pack(side="left")
+        ttk.Button(reports, text="PDF Dökümü", command=self._export_supplier_pdf).pack(side="left", padx=5)
+        ttk.Button(reports, text="Excel Dökümü", command=self._export_supplier_excel).pack(side="left")
+        ttk.Button(reports, text="Yazdır", command=lambda: self._export_supplier_pdf(print_dialog=True)).pack(side="left", padx=5)
+        self.supplier_filter_label = ttk.Label(details, text="", foreground="#53645A")
+        self.supplier_filter_label.pack(anchor="w", pady=2)
+        self.supplier_detail_tree = self._tree(details,
+            ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye"),
+            ("ID", "İşlem Tarihi", "İşlem", "Kategori", "Alınan Malzeme / Hizmet ve Açıklama",
+             "Ödeme Şekli", "Borç (TL)", "Ödeme / Alacak (TL)", "İşlem Sonrası Bakiye (TL)"),
+            (45, 100, 80, 140, 285, 115, 100, 125, 140), show_id=False,
+            search_label="İşlem açıklaması ara:", print_button=False)
+        self.supplier_detail_tree.configure(height=7)
+        self.supplier_detail_tree.bind("<Double-1>", self._edit_supplier_purchase)
+        self.supplier_detail_tree.tag_configure("supplier_credit", background="#E5F4E8", foreground="#216438")
+        self.supplier_detail_tree._on_search = self._supplier_detail_totals
+        self._supplier_records = {}
+        self._supplier_summaries = {}
 
     def add_tedarikci_cari(self):
         d=self.prompt("Yeni Tedarikçi Cari",[("unvan","Tedarikçi / Esnaf Ünvanı","entry",None),
@@ -3997,7 +4054,7 @@ class HoytasApp(tk.Tk):
         if not choices:return messagebox.showinfo("Tedarikçi gerekli","Önce Yeni Tedarikçi Cari düğmesiyle tedarikçi oluşturun.",parent=self)
         d=self.prompt(category,[("tarih","Alışveriş tarihi (GG.AA.YYYY)","entry",None),
             ("cari","Tedarikçi cari","combo_search",choices),("aciklama","Mal / hizmet açıklaması","entry",None),
-            ("tutar","Toplam tutar (TL)","entry",None)], initial={"cari": ""})
+            ("belge","Fiş / fatura no (isteğe bağlı)","entry",None),("tutar","Toplam tutar (TL)","entry",None)], initial={"cari": next((x for x in choices if x.split(" - ",1)[0] == str(self._selected_supplier())), "")})
         if not d:return
         try:
             tarih=d["tarih"] or datetime.now().strftime("%Y-%m-%d"); datetime.strptime(tarih,"%Y-%m-%d")
@@ -4006,7 +4063,11 @@ class HoytasApp(tk.Tk):
             cari_id=int(d["cari"].split(" - ",1)[0]); tutar=parse_amount(d["tutar"])
             if tutar<=0:raise ValueError()
         except Exception:return messagebox.showerror("Hatalı bilgi","Tarih, tedarikçi ve tutarı kontrol edin.",parent=self)
-        acik=(d["aciklama"] or category).strip()
+        acik=(d["aciklama"] or "").strip()
+        if not acik:
+            return messagebox.showwarning("Açıklama gerekli", "Alınan malzemeyi veya hizmeti açıklayın.", parent=self)
+        if str(d.get("belge") or "").strip():
+            acik += " | Fiş/Fatura: " + d["belge"].strip()
         with connect() as c:
             if not c.execute("SELECT 1 FROM cari WHERE id=? AND tur='Tedarikçi' AND arsivli=0",(cari_id,)).fetchone():
                 return messagebox.showerror("Cari bulunamadı","Seçilen tedarikçi bulunamadı.",parent=self)
@@ -4021,7 +4082,7 @@ class HoytasApp(tk.Tk):
         d=self.prompt("Tedarikçi Ödemesi",[("tarih","Ödeme tarihi (GG.AA.YYYY)","entry",None),
             ("cari","Tedarikçi cari","combo_search",choices),("tutar","Ödeme tutarı (TL)","entry",None),
             ("yontem","Ödeme yöntemi","combo",["Nakit","Banka Havalesi / EFT","Kredi Kartı"]),
-            ("banka","Banka adı (banka ise)","entry",None),("aciklama","Açıklama","entry",None)], initial={"cari": ""})
+            ("banka","Banka adı (banka ise)","entry",None),("aciklama","Açıklama","entry",None)], initial={"cari": next((x for x in choices if x.split(" - ",1)[0] == str(self._selected_supplier())), "")})
         if not d:return
         try:
             tarih=d["tarih"] or datetime.now().strftime("%Y-%m-%d"); datetime.strptime(tarih,"%Y-%m-%d")
@@ -4054,45 +4115,196 @@ class HoytasApp(tk.Tk):
         messagebox.showinfo("Ödeme kaydedildi",f"{tutar:,.2f} TL ödeme kaydedildi; tedarikçi cari borcu düşürüldü.",parent=self)
         return payment_id
 
-    def _show_supplier_purchase_descriptions(self, _event=None):
+    def _selected_supplier(self):
         selection = self.alisveris_tree.selection()
-        description = "Malzeme ve hizmetleri görmek için bir tedarikçi seçin."
-        if selection:
-            values = self.alisveris_tree.item(selection[0], "values")
-            notes = self._supplier_purchase_notes[int(values[0])]
-            description = "\n".join(notes) or "Bu caride alışveriş açıklaması yok."
-        self.alisveris_aciklama.configure(state="normal")
-        self.alisveris_aciklama.delete("1.0", "end")
-        self.alisveris_aciklama.insert("1.0", description)
-        self.alisveris_aciklama.configure(state="disabled")
+        if not selection:
+            return None
+        values = self.alisveris_tree.item(selection[0], "values")
+        return int(values[0]) if values else None
+
+    def _reset_supplier_filters(self):
+        self.supplier_date_start.set("")
+        self.supplier_date_end.set("")
+        self.supplier_filter.set("Tümü")
+        self.supplier_detail_tree._search_var.set("")
+        self._show_supplier_purchase_descriptions()
+
+    def _supplier_detail_totals(self, rows):
+        debt = sum((Decimal(normalize_amount_text(r[6])) for r in rows), Decimal(0))
+        paid = sum((Decimal(normalize_amount_text(r[7])) for r in rows), Decimal(0))
+        self.supplier_filter_label.configure(text=(
+            f"Listelenen: {len(rows)} işlem  |  Borç: {invoice_money(debt)} TL  |  "
+            f"Ödeme / Alacak: {invoice_money(paid)} TL  |  Bakiye: her işlem sonrası tüm cari hareketleri içerir."))
+
+    def _show_supplier_purchase_descriptions(self, _event=None):
+        if not hasattr(self, "supplier_detail_tree"):
+            return
+        supplier_id = self._selected_supplier()
+        summary = self._supplier_summaries.get(supplier_id)
+        if not summary:
+            self.supplier_detail_label.configure(text="İşlemleri görmek için bir tedarikçi seçin.")
+            self.fill_tree(self.supplier_detail_tree, [])
+            return
+        name, debt, paid, balance = summary
+        self.supplier_detail_label.configure(text=(
+            f"{name}  |  Toplam Borç: {invoice_money(debt)} TL  |  "
+            f"Ödenen / Alacak: {invoice_money(paid)} TL  |  Kalan Borç: {invoice_money(balance)} TL"))
+        try:
+            start = normalize_date(self.supplier_date_start.get())
+            end = normalize_date(self.supplier_date_end.get())
+            if start and end and start > end:
+                raise ValueError("Başlangıç bitişten sonra olamaz.")
+        except ValueError as exc:
+            self.fill_tree(self.supplier_detail_tree, [])
+            if _event is None:
+                messagebox.showwarning("Tarih aralığı", str(exc), parent=self)
+            return
+        records = supplier_history_rows(self._supplier_records.get(supplier_id, ()), start, end, self.supplier_filter.get())
+        self.supplier_detail_tree._row_tags = {str(r[0]): "supplier_credit" for r in records if r[2] == "Alacak"}
+        self.fill_tree(self.supplier_detail_tree, [
+            (*r[:2], "Ödeme" if r[2] == "Alacak" and r[3] == "Tedarikçi Ödemesi" else r[2], *r[3:6],
+             *(invoice_money(v) for v in r[6:])) for r in records])
+
+    def _supplier_export_rows(self):
+        supplier_id = self._selected_supplier()
+        if supplier_id not in self._supplier_summaries:
+            messagebox.showinfo("Tedarikçi seçin", "Önce bir tedarikçi seçin.", parent=self)
+            return None
+        tree = self.supplier_detail_tree
+        rows = [tuple(tree.item(item, "values")[1:]) for item in tree.get_children()]
+        if not rows:
+            messagebox.showinfo("Kayıt yok", "Listelenen işlem bulunmuyor.", parent=self)
+            return None
+        name = self._supplier_summaries[supplier_id][0]
+        headings = tuple(tree.heading(col, "text") for col in tree["columns"][1:])
+        return name, headings, rows
+
+    def _export_supplier_pdf(self, *, print_dialog=False):
+        result = self._supplier_export_rows()
+        if result is None:
+            return
+        name, headings, rows = result
+        totals = tuple(invoice_money(sum((Decimal(normalize_amount_text(r[i])) for r in rows), Decimal(0))) for i in (5, 6))
+        footer = ("", "", "", "LİSTELENEN İŞLEM TOPLAMI", "", *totals, "")
+        self._print_report_rows("Tedarikçi Ekstresi - " + name, [headings, *rows, footer], print_dialog=print_dialog)
+
+    def _export_supplier_excel(self):
+        result = self._supplier_export_rows()
+        if result is None:
+            return
+        name, headings, rows = result
+        try:
+            from openpyxl import Workbook
+            from openpyxl.styles import Font, PatternFill, Alignment
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Tedarikçi Ekstresi"
+            sheet.append(["HOYTAŞ | " + name])
+            sheet.row_dimensions[1].height = 24
+            sheet.append(list(headings))
+            for row in rows:
+                sheet.append([*row[:5], *(float(Decimal(normalize_amount_text(v))) for v in row[5:])])
+            for record in sheet.iter_rows():
+                for cell in record:
+                    if cell.data_type == "f":
+                        cell.data_type = "s"
+                    if cell.row == 2:
+                        cell.fill = PatternFill("solid", fgColor="174D30")
+                        cell.font = Font(bold=True, color="FFFFFF")
+                    if cell.row >= 3 and cell.column >= 6:
+                        cell.number_format = "#,##0.00"
+                    if cell.row >= 3 and cell.column == 4:
+                        cell.alignment = Alignment(wrap_text=True, vertical="top")
+            for col, width in zip("ABCDEFGH", (15, 13, 27, 65, 24, 18, 18, 23)):
+                sheet.column_dimensions[col].width = width
+            sheet.freeze_panes = "A3"
+            sheet.auto_filter.ref = f"A2:H{sheet.max_row}"
+            sheet.append(["", "", "", "LİSTELENEN İŞLEM TOPLAMI", "",
+                          *[sum(float(Decimal(normalize_amount_text(r[i]))) for r in rows) for i in (5, 6)], ""])
+            for cell in sheet[sheet.max_row]:
+                cell.font = Font(bold=True, color="174D30")
+                if cell.column in (6, 7):
+                    cell.number_format = "#,##0.00"
+            prepare_cari_excel_print_layout(workbook, os.path.join(APP_DIR, "hoytas_logo.png"))
+            sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
+            sheet.page_setup.fitToHeight = 0
+            sheet.print_title_rows = "1:2"
+            if not self._preview_excel(workbook, self):
+                return
+            path = filedialog.asksaveasfilename(parent=self, title="Tedarikçi Ekstresi Excel Kaydet",
+                defaultextension=".xlsx", filetypes=[("Excel çalışma kitabı", "*.xlsx")],
+                initialfile=self._report_filename("Tedarikçi Ekstresi", ".xlsx", name))
+            if path:
+                workbook.save(path)
+        except (ImportError, OSError, ValueError) as exc:
+            messagebox.showerror("Excel oluşturulamadı", str(exc), parent=self)
+
+    def _edit_supplier_purchase(self, event=None):
+        tree = self.supplier_detail_tree
+        if event is not None:
+            item = tree.identify_row(event.y)
+            if not item or tree.identify_region(event.x, event.y) != "cell":
+                return "break"
+            tree.selection_set(item)
+        selected = tree.selection()
+        if not selected:
+            return messagebox.showinfo("İşlem seçin", "Önce düzenlenecek alışverişi seçin.", parent=self)
+        rid = int(tree.item(selected[0], "values")[0])
+        supplier_id = self._selected_supplier()
+        categories = ("Çarşı-Pazar Alışverişi", "Sanayi Alışverişi")
+        with connect() as db:
+            old = db.execute("SELECT tarih,kategori,aciklama,tutar FROM hareket WHERE id=? AND cari_id=? AND tur='Borç' AND kategori IN (?,?)",
+                             (rid, supplier_id, *categories)).fetchone()
+        if old is None:
+            messagebox.showinfo("Bağlı işlem", "Ödeme ve diğer bağlı hareketler kendi kayıt ekranlarından düzeltilmelidir; kasa/banka kayıtları korunur.", parent=self)
+            return "break"
+        fields = [("tarih", "Alışveriş tarihi (GG.AA.YYYY)", "entry", None),
+                  ("kategori", "Alışveriş türü", "combo", list(categories)),
+                  ("aciklama", "Malzeme / hizmet açıklaması", "entry", None),
+                  ("tutar", "Toplam tutar (TL)", "entry", None)]
+        data = self.prompt("Tedarikçi alışverişini düzenle", fields, initial=dict(zip(("tarih", "kategori", "aciklama", "tutar"), old)))
+        if not data:
+            return "break"
+        try:
+            day = normalize_date(data["tarih"])
+            amount = parse_amount(data["tutar"])
+            description = data["aciklama"].strip()
+            if not day or not description or amount <= 0 or data["kategori"] not in categories:
+                raise ValueError("Tarih, açıklama, alışveriş türü ve pozitif tutar gereklidir.")
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute("SELECT tarih,kategori,aciklama,tutar FROM hareket WHERE id=? AND cari_id=? AND tur='Borç'", (rid, supplier_id)).fetchone()
+                if current != old or record_is_posted(db, "hareket", rid) or is_managed_cheque_movement(db, rid):
+                    raise ValueError("Kayıt değişmiş veya başka bir işleme bağlı. Ekranı yenileyin.")
+                db.execute("UPDATE hareket SET tarih=?, kategori=?, aciklama=?, tutar=? WHERE id=?",
+                           (day, data["kategori"], description, amount, rid))
+            self.refresh_alisveris_cari()
+        except (ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Alışveriş düzenlenemedi", str(exc), parent=self)
+        return "break"
 
     def refresh_alisveris_cari(self):
-        if not hasattr(self, "alisveris_tree"):
+        if not hasattr(self, "supplier_detail_tree"):
             return
-        with connect() as c:
-            rows = c.execute("""SELECT b.cari_id, b.unvan, b.toplam_borc, b.toplam_alacak, b.bakiye,
-                       CASE WHEN h.tur='Borç' AND h.kategori <> 'Tedarikçi Ödemesi'
-                            THEN COALESCE(NULLIF(TRIM(h.aciklama), ''), h.kategori) END
-                FROM cari_bakiye b
-                JOIN hareket h ON h.cari_id=b.cari_id
-                WHERE b.tur='Tedarikçi'
-                  AND h.kategori IN ('Çarşı-Pazar Alışverişi', 'Sanayi Alışverişi', 'Tedarikçi Ödemesi')
-                ORDER BY b.unvan COLLATE NOCASE, b.cari_id, h.tarih, h.id""").fetchall()
-        suppliers = {}
-        notes_by_supplier = {}
-        for supplier_id, name, debt, paid, balance, description in rows:
-            suppliers[supplier_id] = (name, debt, paid, balance)
-            notes = notes_by_supplier.setdefault(supplier_id, {})
-            if description:
-                notes.setdefault(normalize_search_text(description), description)
-        self._supplier_purchase_notes = {
-            supplier_id: tuple(notes.values()) for supplier_id, notes in notes_by_supplier.items()
-        }
+        with connect() as db:
+            suppliers = db.execute("""SELECT b.cari_id,b.unvan,b.toplam_borc,b.toplam_alacak,b.bakiye
+                FROM cari_bakiye b JOIN cari c ON c.id=b.cari_id
+                WHERE b.tur='Tedarikçi' AND c.arsivli=0 ORDER BY b.unvan COLLATE NOCASE,b.cari_id""").fetchall()
+            rows = db.execute("""SELECT h.cari_id,h.id,h.tarih,h.tur,COALESCE(h.kategori,''),
+                COALESCE(h.aciklama,''),COALESCE(h.odeme_yontemi,''),h.tutar
+                FROM hareket h JOIN cari c ON c.id=h.cari_id
+                WHERE c.tur='Tedarikçi' AND c.arsivli=0 AND h.tur IN ('Borç','Alacak')
+                ORDER BY h.cari_id,h.tarih,h.id""").fetchall()
+        records = {}
+        for supplier_id, *record in rows:
+            records.setdefault(supplier_id, []).append(record)
+        self._supplier_records = records
+        self._supplier_summaries = {sid: (name, debt, paid, balance) for sid,name,debt,paid,balance in suppliers}
         self.fill_tree(self.alisveris_tree, [
-            (supplier_id, name, " • ".join(self._supplier_purchase_notes[supplier_id]),
-             f"{debt:,.2f}", f"{paid:,.2f}", f"{balance:,.2f}")
-            for supplier_id, (name, debt, paid, balance) in suppliers.items()
-        ])
+            (sid, name, " ".join(str(r[4]) for r in records.get(sid, ())),
+             invoice_money(debt), invoice_money(paid), invoice_money(balance),
+             records[sid][-1][1] if records.get(sid) else "")
+            for sid,name,debt,paid,balance in suppliers])
         self._show_supplier_purchase_descriptions()
 
     def _build_hareket(self):
@@ -6656,7 +6868,7 @@ class HoytasApp(tk.Tk):
         beton_summary_rows=None
         cari_summary_rows=None
         has_logo = os.path.isfile(logo_path)
-        cari_watermark = has_logo and report_type in (*CARI_STATEMENT_REPORTS, "Cari Hareket Dökümü")
+        cari_watermark = has_logo and (report_type in (*CARI_STATEMENT_REPORTS, "Cari Hareket Dökümü") or report_type.startswith("Tedarikçi Ekstresi - "))
         if has_logo and report_type != "Fatura Taslağı PDF":
             logo=RLImage(logo_path, width=64, height=64, kind="proportional", mask="auto")
             logo.hAlign="CENTER"
@@ -7038,6 +7250,8 @@ class HoytasApp(tk.Tk):
             "Kasa ve Banka Raporu": [0.85, 1.00, 1.15, 1.05, 2.10, 1.00, 1.00],
             "Açık Borç Listesi": [2.00, 1.05, 1.05, 1.15, 1.60],
         }.get(report_type)
+        if report_type.startswith("Tedarikçi Ekstresi - "):
+            width_ratios = [1.0, 0.8, 1.3, 3.0, 1.2, 1.0, 1.0, 1.35]
         col_count = max(1, max(len(r) for r in wrapped_rows))
         if not width_ratios or len(width_ratios) != col_count:
             width_ratios = [1.0] * col_count
@@ -7054,7 +7268,7 @@ class HoytasApp(tk.Tk):
             ("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),
             ("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),
             ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
-        if report_type in ("Cari Hareket Dökümü", "Açık Borç Listesi") and len(rows) > 1:
+        if (report_type in ("Cari Hareket Dökümü", "Açık Borç Listesi") or report_type.startswith("Tedarikçi Ekstresi - ")) and len(rows) > 1:
             if any("TOPLAM" in str(cell) for cell in rows[-1]):
                 table.setStyle(TableStyle([
                     ("BACKGROUND", (0,-1), (-1,-1), colors.HexColor("#DCEBDD")),
