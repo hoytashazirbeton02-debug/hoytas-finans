@@ -1,0 +1,6 @@
+HOYTAŞ v154 – Cari ekranı ve profesyonel dökümler
+- Cari kartında borç/alacak filtreleri, hareket açıklamasının tam görünümü, genel bakiye ve görünen işlem toplamları.
+- Cari hareketi, PDF ve Excel'de beton cinsi, miktar, fiyat, pompa, mikser nakliye, şantiye ve işlem fiş numarası.
+- Ekstreye ilk sayfada hesap özeti, B/A açıklaması, sayfa numarası; açık borç listesinde vurgulu genel toplam.
+- Excel'de okunaklı açıklama, renkli parasal sütunlar ve sayısal bakiye.
+- Veritabanı şeması, mevcut kayıtlar, yetkiler ve senkronizasyon kuralları değiştirilmedi.

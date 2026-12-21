@@ -50,7 +50,7 @@ def verify(scale, width):
         assert len(tree.get_children()) == 2
         tree._search_var.set("ornek")
         assert len(tree.get_children()) == 1
-        assert "100.00 TL" in app.borc_total_label.cget("text")
+        assert "100,00 TL" in app.borc_total_label.cget("text")
         with patch.object(app, "_preview_then_save_pdf") as preview:
             app._export_debt_list()
             saved = preview.call_args.kwargs["rows"]
@@ -58,7 +58,7 @@ def verify(scale, width):
             assert saved == preview.call_args.kwargs["rows"]
             assert preview.call_args.kwargs["print_dialog"] is True
             assert saved[1][0] == "Örnek İnşaat"
-            assert saved[-1][3:] == ("100.00", "1 cari")
+            assert saved[-1][3:] == ("100,00", "1 cari")
         tree._search_var.set("")
         assert len(tree.get_children()) == 2
         close = app.module_controls[str(app.borc_takip_tab)][2]

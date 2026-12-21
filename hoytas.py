@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 153
+APP_VERSION = 154
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1108,6 +1108,49 @@ def format_beton_aciklama(cinsi, miktar, birim_fiyat, pompa_ucreti=0, toplam=Non
     if notlar and str(notlar).strip():
         parts.append(f"Not: {str(notlar).strip()}")
     return " • ".join(parts)
+
+
+def cari_movement_description(kind, category, description, payment, sale=None):
+    """A readable presentation of the stored movement; never changes its accounting value."""
+    note = str(description or "").strip()
+    if sale is not None and kind == "Borç":
+        concrete, m3, price, pump, _total, site, sale_note, _status, transport = sale
+        parts = [f"{concrete or 'Hazır beton'} · {format_m3(m3).translate(str.maketrans(',.', '.,'))} m³",
+                 f"{invoice_money(price)} TL/m³" if price else "Birim fiyat bekliyor"]
+        if site:
+            parts.append(f"Şantiye: {site}")
+        if pump:
+            parts.append(f"Pompa: {invoice_money(pump)} TL")
+        if transport:
+            parts.append(f"Mikser nakliye: {invoice_money(transport)} TL")
+        if sale_note:
+            parts.append(f"Not: {sale_note}")
+        note = " · ".join(parts)
+    else:
+        # Internal machine markers remain in the database; the linked record number
+        # is shown as a friendly reference instead of technical syntax.
+        note = re.sub(r"\[(SATIŞ|ÇEK|FATURA):(\d+)\]", lambda m: f"({m[1].capitalize()} No: {m[2]})", note)
+    if not note:
+        note = str(category or "").strip() or "Açıklama girilmemiş"
+    return note
+
+
+def cari_balance_label(value, *, short=False, currency=False):
+    amount = invoice_money(abs(value)) + (" TL" if currency else "")
+    if value > 0.005:
+        return amount + (" (B)" if short else " (Borç)")
+    if value < -0.005:
+        return amount + (" (A)" if short else " (Alacak)")
+    return amount + ("" if short else " (Kapalı)")
+
+
+def cari_pdf_details(category, note, method, movement_id):
+    details = str(category or "").strip()
+    if note and note != details:
+        details += (" · " if details else "") + note
+    if method:
+        details += f" · Ödeme: {method}"
+    return f"{details}\nFiş No {movement_id}"
 
 
 def cheque_movement_description(cheque_id, direction, number, bank):
@@ -2857,6 +2900,9 @@ class HoytasApp(tk.Tk):
         card = self.cari_card_page
         sales_search = ""
         selected_site = "Tüm şantiyeler"
+        movement_search, movement_kind = "", "Tüm hareketler"
+        if getattr(card, "_customer_id", None) == cari_id and hasattr(card, "_movement_filter"):
+            movement_search, movement_kind = (variable.get() for variable in card._movement_filter)
         if getattr(card, "_customer_id", None) == cari_id and hasattr(card, "_sales_filter"):
             sales_search, selected_site = (variable.get() for variable in card._sales_filter)
         for child in card.winfo_children():
@@ -2898,9 +2944,9 @@ class HoytasApp(tk.Tk):
         summary = ttk.Frame(top, style="CariSummary.TFrame")
         summary.pack(fill="x", pady=(6, 0))
         metrics = [
-            ("Toplam Borç", f"{totals[0]:,.2f} TL"),
-            ("Toplam Alacak", f"{totals[1]:,.2f} TL"),
-            ("Cari Bakiye", f"{balance:,.2f} TL"),
+            ("Toplam Borç", f"{invoice_money(totals[0])} TL"),
+            ("Toplam Alacak", f"{invoice_money(totals[1])} TL"),
+            ("Kalan Bakiye", cari_balance_label(balance, currency=True)),
         ]
         if sales:
             metrics.append(("Toplam Beton", f"{format_m3(total_m3)} m³"))
@@ -2925,8 +2971,8 @@ class HoytasApp(tk.Tk):
         movement_actions = ttk.Frame(mf)
         movement_actions.pack(fill="x", pady=(0, 4))
         mt = self._tree(mf, ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye"),
-                        ("ID", "Tarih", "Tür", "Kategori", "Açıklama", "Ödeme", "Borç TL", "Alacak TL", "Bakiye TL"),
-                        (45, 94, 70, 98, 270, 85, 95, 95, 105), show_id=False,
+                        ("ID", "Tarih", "Tür", "İşlem", "Açıklama / Belge", "Ödeme", "Borç (TL)", "Alacak (TL)", "İşlem Sonu Bakiye"),
+                        (45, 95, 65, 110, 290, 90, 110, 110, 145), show_id=False,
                         print_button=False)
         edit_movement = ttk.Button(movement_actions, text="Hareketi Düzenle",
                                    command=lambda: refresh_card(lambda _cari: self.edit_selected(mt, "hareket")))
@@ -2945,27 +2991,61 @@ class HoytasApp(tk.Tk):
                 receipt_button.pack_forget()
         mt.bind("<<TreeviewSelect>>", show_receipt_action, add="+")
         movement_output = self._action_menu(movement_actions, "Döküm Al", [
-            ("Cari Hareketleri PDF", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
+            ("Tüm Cari Hareketleri PDF", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
             ("Cari Hesap Ekstresi PDF", lambda: self.choose_cari_statement_pdf(cari_id)),
             ("Cari Hesap Ekstresi Excel", lambda: self.export_single_cari_excel(cari_id, unvan, preview=True)),
-            ("Yazdır", lambda: self._print_tree(mt, f"{unvan} – Cari Hareketleri")),
+            ("Görünen Listeyi Yazdır", lambda: self._print_tree(mt, f"{unvan} – Cari Hareketleri")),
         ])
         if moves:
             movement_output.pack(side="right")
-        bal=0
-        sales_by_id = {int(r[0]): r for r in sales}
-        import re
+        bal = Decimal("0")
+        sales_by_id = {int(r[0]): (r[2],r[3],r[4],r[5],r[6],r[9],r[8],r[7],r[10]) for r in sales}
         movement_rows = []
+        amounts = {}
         for r in moves:
-            debt=r[6] if r[2]=="Borç" else 0
-            credit=r[6] if r[2]=="Alacak" else 0
+            amount = Decimal(str(r[6] or 0))
+            debt = amount if r[2] == "Borç" else Decimal("0")
+            credit = amount if r[2] == "Alacak" else Decimal("0")
             bal += debt-credit
-            description = r[4]
-            match = re.search(r"(?:\[SATIŞ:(\d+)\]|Beton satış #?(\d+))", description, re.IGNORECASE)
-            if match and r[2] == "Borç" and int(match.group(1) or match.group(2)) in sales_by_id:
-                sale = sales_by_id[int(match.group(1) or match.group(2))]
-                description = format_beton_aciklama(sale[2], sale[3], sale[4], sale[5], sale[6], sale[9], sale[8], sale[7], sale[10])
-            movement_rows.append((r[0],r[1],r[2],r[3],description,r[5],f"{debt:,.2f}" if debt else "-",f"{credit:,.2f}" if credit else "-",f"{bal:,.2f}"))
+            sale = sales_by_id.get(linked_beton_sale_id(r[4]))
+            description = cari_movement_description(r[2], r[3], r[4], r[5], sale)
+            amounts[r[0]] = (debt, credit)
+            movement_rows.append((r[0],r[1],r[2],r[3],description,r[5] or "—",
+                                  invoice_money(debt) if debt else "—",invoice_money(credit) if credit else "—",
+                                  cari_balance_label(bal, short=True)))
+        toolbar = mt._search_entry.master
+        mt._search_entry.configure(width=20)
+        filter_value = tk.StringVar(mf, value=movement_kind)
+        card._movement_filter = (mt._search_var, filter_value)
+        mt._search_var.set(movement_search)
+        picker = ttk.Combobox(toolbar, state="readonly", width=18, textvariable=filter_value,
+                             values=("Tüm hareketler", "Borç", "Alacak", "Diğer kayıtlar"))
+        picker.pack(side="left", padx=(8, 3))
+        mt._row_filter = lambda r: (filter_value.get() == "Tüm hareketler" or
+            r[2] == filter_value.get() or
+            (filter_value.get() == "Diğer kayıtlar" and r[2] not in ("Borç", "Alacak")))
+        picker.bind("<<ComboboxSelected>>", lambda _event: self._apply_tree_search(mt))
+        detail = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
+                           wraplength=900, padding=(8, 5))
+        detail.pack(fill="x", pady=(4, 0))
+        mf.bind("<Configure>", lambda event: detail.configure(wraplength=max(250, event.width - 24)), add="+")
+        def selected_detail(_event=None):
+            ids = mt.selection()
+            if not ids:
+                detail.configure(text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.")
+                return
+            row = mt.item(ids[0], "values")
+            detail.configure(text=f"Fiş No {row[0]} | {row[3]} | {row[4]} | Ödeme: {row[5]}")
+        mt.bind("<<TreeviewSelect>>", selected_detail, add="+")
+        movement_summary = ttk.Label(mf, style="CariSummary.TLabel", padding=(8, 6))
+        movement_summary.pack(fill="x", pady=(4, 0))
+        def update_movement_summary(rows):
+            debit = sum((amounts[r[0]][0] for r in rows), Decimal("0"))
+            credit = sum((amounts[r[0]][1] for r in rows), Decimal("0"))
+            movement_summary.configure(text=f"Listelenen {len(rows)}/{len(moves)} işlem  |  "
+                f"Borç {invoice_money(debit)} TL  |  Alacak {invoice_money(credit)} TL  |  "
+                f"Genel bakiye {cari_balance_label(balance, currency=True)}")
+        mt._on_search = update_movement_summary
         self.fill_tree(mt, movement_rows)
         if not moves:
             mt._search_entry.master.pack_forget()
@@ -3498,9 +3578,13 @@ class HoytasApp(tk.Tk):
                 cari = c.execute("SELECT unvan,COALESCE(telefon,''),COALESCE(vergi_no,'') FROM cari WHERE id=?", (cari_id,)).fetchone()
                 if not cari:
                     raise ValueError("Cari hesap bulunamadı.")
-                moves = c.execute("SELECT tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC", (cari_id,)).fetchall()
+                moves = c.execute("SELECT tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar,id FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC", (cari_id,)).fetchall()
                 sales = c.execute("SELECT b.tarih,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.odeme_durumu,''),COALESCE(b.aciklama,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=? ORDER BY b.tarih ASC,b.id ASC", (cari_id,)).fetchall()
                 checks = c.execute("SELECT yon,COALESCE(banka,''),COALESCE(banka_kodu,''),COALESCE(cek_no,''),vade,tutar,durum,COALESCE(notlar,'') FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC", (cari_id,)).fetchall()
+                sale_details = {r[0]: r[1:] for r in c.execute("""SELECT b.id, b.beton_cinsi, b.miktar_m3,
+                    b.birim_fiyat, b.pompa_ucreti, b.toplam, COALESCE(s.ad,''), b.aciklama, b.odeme_durumu,
+                    b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id
+                    WHERE b.cari_id=?""", (cari_id,))}
             wb = Workbook()
             summary = wb.active; summary.title = "Cari Özeti"
             logo_path = os.path.join(APP_DIR, "hoytas_logo.png")
@@ -3553,8 +3637,12 @@ class HoytasApp(tk.Tk):
             sh.append(["Tarih", "Tür", "Kategori", "Açıklama", "Ödeme Yöntemi", "Borç (TL)", "Alacak (TL)", "Bakiye (TL)"])
             balance = 0
             for r in moves:
+                movement_id = r[6]
                 balance += safe_float(r[5] or 0) if r[1] == "Borç" else -safe_float(r[5] or 0)
-                sh.append([display_date(r[0]), r[1], r[2], r[3], r[4], safe_float(r[5] or 0) if r[1] == "Borç" else 0, safe_float(r[5] or 0) if r[1] == "Alacak" else 0, balance])
+                description = cari_movement_description(r[1], r[2], r[3], r[4], sale_details.get(linked_beton_sale_id(r[3])))
+                sh.append([display_date(r[0]), r[1], r[2], f"{description} | Fiş No {movement_id}", r[4],
+                           safe_float(r[5] or 0) if r[1] == "Borç" else 0,
+                           safe_float(r[5] or 0) if r[1] == "Alacak" else 0, round(balance, 2)])
             sh.append(["", "", "", "", "TOPLAM", debt, credit, balance])
             ss = wb.create_sheet("Beton Satışları")
             ss.append(["Tarih", "Beton Cinsi", "Miktar (m³)", "Birim Fiyat (TL/m³)", "Pompa Ücreti (TL)", "Mikser Nakliye (TL)", "Toplam (TL)", "Ödeme Durumu", "Açıklama"])
@@ -3618,6 +3706,21 @@ class HoytasApp(tk.Tk):
                         if cell.column in (6, 7, 8) and ws.title == "Cari Hareketleri": cell.number_format = '#,##0.00'
                         if ws.title == "Beton Satışları" and cell.column in (4, 5, 6, 7): cell.number_format = '#,##0.00'
                         if ws.title == "Bağlı Çekler" and cell.column == 6: cell.number_format = '#,##0.00'
+            sh.auto_filter.ref = f"A1:H{max(1, sh.max_row - 1)}"
+            sh.column_dimensions["D"].width = 54
+            for rr in range(2, sh.max_row):
+                sh.row_dimensions[rr].height = max(26, 15 * (1 + len(str(sh.cell(rr, 4).value or "")) // 50))
+                for cc, fill in ((6, "FFF2ED"), (7, "EAF5EC"), (8, "E6EEE7")):
+                    sh.cell(rr, cc).fill = PatternFill("solid", fgColor=fill)
+                sh.cell(rr, 8).number_format = '#,##0.00" (B)";#,##0.00" (A)";0.00'
+            sh.cell(sh.max_row, 8).number_format = '#,##0.00" (B)";#,##0.00" (A)";0.00'
+            summary.cell(7, 2).number_format = '#,##0.00" TL (Borç)";#,##0.00" TL (Alacak)";0.00" TL (Kapalı)"'
+            for ws in wb.worksheets:
+                for row in ws.iter_rows():
+                    for cell in row:
+                        if cell.data_type == "f":
+                            # Descriptions are data, not executable spreadsheet formulas.
+                            cell.data_type = "s"
             prepare_cari_excel_print_layout(wb, logo_path)
             if preview and not self._preview_excel(wb, self):
                 return
@@ -3728,7 +3831,7 @@ class HoytasApp(tk.Tk):
         ttk.Label(legend,text="● Alacak kaydı olan açık borç",foreground="#8A4B08",font=("Segoe UI",9,"bold")).pack(side="left",padx=(0,14))
         ttk.Label(legend,text="● Borç kapalı",foreground="#216438",font=("Segoe UI",9,"bold")).pack(side="left")
         self.cari_tree = self._tree(self.cari_tab, ("id","tur","unvan","telefon","vergi_no","borc","alacak","bakiye"),
-                                    ("ID","Tür","Ünvan","Telefon","Vergi No","Borç (TL)","Alacak (TL)","Kalan Borç (TL)"),
+                                    ("ID","Tür","Ünvan","Telefon","Vergi No","Borç (TL)","Alacak (TL)","Net Bakiye (TL)"),
                                     (45,85,220,120,110,115,115,125))
         self.cari_search = self.cari_tree._search_var
         self.cari_search_entry = self.cari_tree._search_entry
@@ -3787,9 +3890,10 @@ class HoytasApp(tk.Tk):
             return messagebox.showinfo("Borç Takip", "Listede döküm alınacak kayıt yok.", parent=self)
         amounts = [sum(Decimal(row[index].replace(",", "")) for row in rows) for index in (1, 2, 3)]
         headings = tuple(tree.heading(column, "text") for column in tree["displaycolumns"])
-        summary = ("TOPLAM", *(f"{amount:,.2f}" for amount in amounts), f"{len(rows)} cari")
+        summary = ("TOPLAM", *(invoice_money(amount) for amount in amounts), f"{len(rows)} cari")
+        formatted = [(row[0], *(invoice_money(Decimal(row[index].replace(",", ""))) for index in (1,2,3)), row[4]) for row in rows]
         try:
-            self._preview_then_save_pdf("Açık Borç Listesi", rows=[headings, *rows, summary],
+            self._preview_then_save_pdf("Açık Borç Listesi", rows=[headings, *formatted, summary],
                                         print_dialog=print_dialog)
         except (OSError, ValueError, RuntimeError, ImportError) as error:
             messagebox.showerror("Borç Takip Raporu", str(error), parent=self)
@@ -6249,7 +6353,7 @@ class HoytasApp(tk.Tk):
         if tree is getattr(self, "borc_tree", None):
             shown = [row for row in rows if term in normalize_search_text(row[1])] if term else rows
             total = sum(Decimal(row[4].replace(",", "")) for row in shown)
-            self.borc_total_label.config(text=f"Toplam kalan borç: {total:,.2f} TL   |   Borçlu cari: {len(shown)}")
+            self.borc_total_label.config(text=f"Toplam kalan borç: {invoice_money(total)} TL   |   Listelenen cari: {len(shown)}")
         if tree is getattr(self, "mastarci_tree", None):
             volume, earned, paid = (sum(Decimal(row[index].replace(",", ".")) for row in shown)
                                     for index in (5, 7, 8))
@@ -6552,6 +6656,10 @@ class HoytasApp(tk.Tk):
         with (nullcontext() if display_rows is not None else connect()) as c:
             if display_rows is not None:
                 rows = [[str(cell) for cell in row] for row in display_rows]
+                if report_type == "Açık Borç Listesi" and len(rows) > 1 and rows[-1][0] == "TOPLAM":
+                    story.extend([Paragraph(f"Listelenen: {escape(rows[-1][4])} · Toplam kalan borç: {escape(rows[-1][3])} TL", normal),
+                                  Paragraph("Fiyat bekleyen miktarlar, fiyat girilene kadar borç tutarına eklenmez.", normal),
+                                  Spacer(1,8)])
             elif report_type in CARI_STATEMENT_REPORTS[1:]:
                 customer = c.execute("SELECT unvan FROM cari WHERE id=?", (cari_id,)).fetchone()
                 if not customer:
@@ -6595,6 +6703,7 @@ class HoytasApp(tk.Tk):
                 first_date=display_date(moves[0][1]) if moves else "-"
                 last_date=display_date(moves[-1][1]) if moves else "-"
                 story.append(Paragraph("Cari Hesap Ekstresi", cari_title_style))
+                story.append(Paragraph("Düzenleme tarihi: " + datetime.now().strftime("%d.%m.%Y %H:%M"), normal))
                 story.append(Spacer(1, 8))
                 info_data = [
                     [Paragraph(f"<b>Cari:</b> {escape(cari[0])}", normal),
@@ -6604,7 +6713,7 @@ class HoytasApp(tk.Tk):
                 ]
                 if cari[2]:
                     info_data.append([Paragraph(f"<b>Vergi No:</b> {escape(cari[2])}", normal), ""])
-                info = Table(info_data, colWidths=[340, 180], hAlign="LEFT")
+                info = Table(info_data, colWidths=[(A4[0]-68)*0.65, (A4[0]-68)*0.35], hAlign="LEFT")
                 info.setStyle(TableStyle([
                     ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#F4F8EF")),
                     ("LINEABOVE", (0,0), (-1,0), 1, colors.HexColor("#56BA00")),
@@ -6619,15 +6728,9 @@ class HoytasApp(tk.Tk):
                 for move_id, tarih, tur, kat, acik, _odeme, tutar in moves:
                     sale = sales_for_pdf.get(linked_beton_sale_id(acik)) if tur == "Borç" else None
                     if sale:
-                        cinsi, m3, fiyat, pompa, _toplam, _notlar, _durum, santiye, nakliye = sale
-                        quantity = format_m3(m3).translate(str.maketrans(",.", ".,"))
-                        parts = [cinsi, f"{quantity} m³", santiye]
-                        parts.append(f"{invoice_money(fiyat)} TL/m³" if fiyat else "Fiyat bekliyor")
-                        if pompa:
-                            parts.append(f"Pompa {invoice_money(pompa)} TL")
-                        if nakliye:
-                            parts.append(f"Nakliye {invoice_money(nakliye)} TL")
-                        acik = " · ".join(part for part in parts if part)
+                        cinsi, m3, fiyat, pompa, toplam, notlar, durum, santiye, nakliye = sale
+                        sale = (cinsi, m3, fiyat, pompa, toplam, santiye, notlar, durum, nakliye)
+                    acik = cari_movement_description(tur, kat, acik, _odeme, sale)
                     amount = cents(tutar)
                     debit = amount if tur == "Borç" else 0
                     credit = amount if tur == "Alacak" else 0
@@ -6637,12 +6740,31 @@ class HoytasApp(tk.Tk):
                     balance_label = invoice_money(Decimal(abs(balance)) / 100)
                     if balance:
                         balance_label += " (B)" if balance > 0 else " (A)"
-                    description = f"{kat} · {acik}" if kat and acik else kat or acik
-                    rows.append([display_date(tarih), f"{description}\nFiş No {move_id}",
+                    description = cari_pdf_details(kat, acik, _odeme, move_id)
+                    rows.append([display_date(tarih), description,
                                  invoice_money(Decimal(debit) / 100) if debit else "",
                                  invoice_money(Decimal(credit) / 100) if credit else "",
                                  balance_label])
                 balance = total_debit - total_credit
+                headline = Table([
+                    ["TOPLAM BORÇ", "TOPLAM ALACAK", "KALAN BAKİYE"],
+                    [invoice_money(Decimal(total_debit)/100) + " TL",
+                     invoice_money(Decimal(total_credit)/100) + " TL",
+                     cari_balance_label(Decimal(balance)/100, currency=True)]
+                ], colWidths=[(A4[0]-68)/3]*3, hAlign="LEFT")
+                headline.setStyle(TableStyle([
+                    ("FONTNAME",(0,0),(-1,-1),font_name),
+                    ("FONTSIZE",(0,0),(-1,0),8),("FONTSIZE",(0,1),(-1,1),10),
+                    ("BACKGROUND",(0,0),(0,-1),colors.HexColor("#FBEDE7")),
+                    ("BACKGROUND",(1,0),(1,-1),colors.HexColor("#E5F2E8")),
+                    ("BACKGROUND",(2,0),(2,-1),colors.HexColor("#E4EDE3")),
+                    ("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#174D30")),
+                    ("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#CBD8CE")),
+                    ("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),
+                ]))
+                story.extend([headline, Spacer(1,8),
+                    Paragraph(f"{len(moves)} hesap hareketi · Tarih sırasına göre · B: Borç, A: Alacak; bakiye her işlem sonrasındaki genel cari bakiyedir.", normal),
+                    Spacer(1,8)])
                 total_collected=c.execute("SELECT COALESCE(SUM(tutar),0) FROM hareket WHERE cari_id=? AND tur='Alacak' AND kategori NOT IN ('Fatura Farkı','Fatura') AND (kategori LIKE '%Tahsilat%' OR aciklama LIKE '%tahsilat%')",(cari_id,)).fetchone()[0]
                 invoiced, unbilled_count, unbilled = customer_invoice_totals(c, cari_id)
                 cari_summary_rows=[
@@ -6683,23 +6805,36 @@ class HoytasApp(tk.Tk):
                 cari=c.execute("SELECT unvan FROM cari WHERE id=?",(cari_id,)).fetchone()
                 if not cari: raise ValueError("Cari hesap bulunamadı.")
                 story.extend([Paragraph(escape(cari[0]), cari_title_style), Spacer(1, 6)])
-                moves=c.execute("SELECT tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC",(cari_id,)).fetchall()
-                rows=[["Tarih","Tür","Kategori","Açıklama","Ödeme Yöntemi","Borç (TL)","Alacak (TL)","Bakiye (TL)"]]
-                balance=0.0
-                for tarih,tur,kategori,acik,odeme,tutar in moves:
-                    balance += tutar if tur == "Borç" else -tutar
-                    rows.append([display_date(tarih),tur,kategori,Paragraph(escape(acik),normal),odeme,invoice_money(tutar) if tur == "Borç" else "",invoice_money(tutar) if tur == "Alacak" else "",invoice_money(balance)])
-                debit=sum(r[5] for r in moves if r[1] == "Borç"); credit=sum(r[5] for r in moves if r[1] == "Alacak")
-                rows.append(["","","","TOPLAM","",invoice_money(debit),invoice_money(credit),invoice_money(balance)])
+                moves=c.execute("SELECT id,tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC",(cari_id,)).fetchall()
+                sale_details = {r[0]:r[1:] for r in c.execute("""SELECT b.id,b.beton_cinsi,b.miktar_m3,b.birim_fiyat,
+                    b.pompa_ucreti,b.toplam,COALESCE(s.ad,''),b.aciklama,b.odeme_durumu,b.mikser_nakliye_ucreti
+                    FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=?""", (cari_id,))}
+                story.append(Paragraph(f"Cari No: {cari_id} · {len(moves)} hesap hareketi · B: Borç, A: Alacak", normal))
+                story.append(Spacer(1,6))
+                rows=[["Tarih","Tür","İşlem","Açıklama / Belge","Ödeme Yöntemi","Borç (TL)","Alacak (TL)","Bakiye (TL)"]]
+                balance=Decimal("0")
+                debit=credit=Decimal("0")
+                for movement_id,tarih,tur,kategori,acik,odeme,tutar in moves:
+                    amount=Decimal(str(tutar or 0))
+                    if tur == "Borç": debit += amount
+                    else: credit += amount
+                    balance=debit-credit
+                    detail = cari_movement_description(tur,kategori,acik,odeme,sale_details.get(linked_beton_sale_id(acik)))
+                    rows.append([display_date(tarih),tur,kategori,f"{detail}\nFiş No {movement_id}",odeme,
+                                 invoice_money(amount) if tur == "Borç" else "",invoice_money(amount) if tur == "Alacak" else "",
+                                 cari_balance_label(balance, short=True)])
+                rows.append(["","","","GENEL TOPLAM","",invoice_money(debit),invoice_money(credit),cari_balance_label(balance, short=True)])
             elif report_type=="Açık Borç Listesi":
                 rows=[["Cari Ünvanı", "Toplam Borç (TL)", "Toplam Alacak (TL)", "Kalan Borç (TL)", "Durum"]]
                 debt_rows = list(debt_list_rows(c))
                 total_debt=total_credit=total_remaining=0.0
                 for _, name, debt, credit, remaining, status in debt_rows:
-                    rows.append([Paragraph(escape(name),normal),f"{debt:,.2f}",f"{credit:,.2f}",f"{remaining:,.2f}",status])
+                    rows.append([Paragraph(escape(name),normal),invoice_money(debt),invoice_money(credit),invoice_money(remaining),status])
                     total_debt += safe_float(debt or 0); total_credit += safe_float(credit or 0); total_remaining += safe_float(remaining or 0)
-                rows.append(["TOPLAM",f"{total_debt:,.2f}",f"{total_credit:,.2f}",f"{total_remaining:,.2f}",f"{len(debt_rows)} cari"])
-                story.insert(2, Paragraph(f"Borçlu cari sayısı: <b>{len(debt_rows)}</b> &nbsp;&nbsp; | &nbsp;&nbsp; TOPLAM CARİ BORCU: <b>{total_remaining:,.2f} TL</b>", normal))
+                rows.append(["TOPLAM",invoice_money(total_debt),invoice_money(total_credit),invoice_money(total_remaining),f"{len(debt_rows)} cari"])
+                story.extend([Paragraph(f"Listelenen cari: <b>{len(debt_rows)}</b> · Toplam kalan borç: <b>{invoice_money(total_remaining)} TL</b>", normal),
+                              Paragraph("Fiyat bekleyen miktarlar, fiyat girilene kadar borç tutarına eklenmez.", normal),
+                              Spacer(1,8)])
                 if not debt_rows:
                     rows.append(["Borç bakiyesi bulunan cari hesap yok.","","","",""])
             elif report_type=="Gelir-Gider Raporu":
@@ -6862,13 +6997,15 @@ class HoytasApp(tk.Tk):
                 elif isinstance(cell, str):
                     safe = escape(cell).replace("\n", "<br/>")
                     style = row_style
-                    if report_type == "Cari Hesap Ekstresi" and column >= 2:
+                    if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
+                            or (report_type == "Cari Hareket Dökümü" and column >= 5)
+                            or (report_type == "Açık Borç Listesi" and 1 <= column <= 3)):
                         style = ParagraphStyle("StatementAmount", parent=row_style, alignment=TA_RIGHT)
                     wrapped.append(RLParagraph(safe, style))
                 else:
                     wrapped.append(cell)
             wrapped_rows.append(wrapped)
-        page_width = (A4[0] if report_type in (*CARI_STATEMENT_REPORTS, "Fatura Taslağı PDF") else landscape(A4)[0]) - 56
+        page_width = doc.width - 12
         # Her rapor türüne uygun sütun genişlikleri: tarih/tür gibi kısa alanlar
         # açıklama ve cari unvanı gibi uzun alanları ezmesin.
         width_ratios = {
@@ -6903,6 +7040,13 @@ class HoytasApp(tk.Tk):
             ("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),
             ("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),
             ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
+        if report_type in ("Cari Hareket Dökümü", "Açık Borç Listesi") and len(rows) > 1:
+            if any("TOPLAM" in str(cell) for cell in rows[-1]):
+                table.setStyle(TableStyle([
+                    ("BACKGROUND", (0,-1), (-1,-1), colors.HexColor("#DCEBDD")),
+                    ("LINEABOVE", (0,-1), (-1,-1), 1, colors.HexColor("#174D30")),
+                    ("TOPPADDING", (0,-1), (-1,-1), 7),("BOTTOMPADDING", (0,-1), (-1,-1), 7),
+                ]))
         story.append(table)
         if invoice_totals:
             totals_table = Table([[invoice_paragraph(label), invoice_paragraph(invoice_money(amount))]
@@ -6941,10 +7085,19 @@ class HoytasApp(tk.Tk):
                              width, width, preserveAspectRatio=True, anchor="c", mask="auto")
             canvas.restoreState()
 
-        if cari_watermark:
-            doc.build(story, onFirstPage=draw_cari_watermark, onLaterPages=draw_cari_watermark)
-        else:
-            doc.build(story)
+        def report_page(canvas, document):
+            if cari_watermark:
+                draw_cari_watermark(canvas, document)
+            width, height = document.pagesize
+            canvas.saveState()
+            canvas.setStrokeColor(colors.HexColor("#C9D9CD"))
+            canvas.line(28,24,width-28,24)
+            canvas.setFillColor(colors.HexColor("#365442"))
+            canvas.setFont(font_name, 7)
+            canvas.drawString(28,14,"HOYTAŞ Hazır Beton  |  " + (report_type[:65] + "…" if len(report_type)>65 else report_type))
+            canvas.drawRightString(width-28,14,f"Sayfa {document.page}")
+            canvas.restoreState()
+        doc.build(story, onFirstPage=report_page, onLaterPages=report_page)
 
     def check_due_cheques(self):
         today=date.today(); soon=(today+timedelta(days=7)).isoformat(); today_s=today.isoformat()

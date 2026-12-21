@@ -93,11 +93,32 @@ def verify():
         with patch.object(app, "edit_selected") as edit:
             double_click(app, table, item)
             edit.assert_called_once_with(table, "beton_satis")
-        refreshed = next(w for w in descendants(card) if isinstance(w, h.ttk.Combobox))
+        def active_page():
+            fresh_notebook = next(w for w in descendants(card) if isinstance(w, h.ttk.Notebook))
+            return fresh_notebook, card.nametowidget(fresh_notebook.select())
+        refreshed = next(w for w in descendants(active_page()[1]) if isinstance(w, h.ttk.Combobox))
         assert refreshed.get() == "Çiftlik"
         app._refresh_from_button()
         assert app.tabs.select() == str(card)
-        assert next(w for w in descendants(card) if isinstance(w, h.ttk.Combobox)).get() == "Çiftlik"
+        assert next(w for w in descendants(active_page()[1]) if isinstance(w, h.ttk.Combobox)).get() == "Çiftlik"
+        active_page()[0].select(0)
+        app.update()
+        movements_page = active_page()[1]
+        movements = next(w for w in descendants(movements_page) if isinstance(w, h.ttk.Treeview))
+        filter_picker = next(w for w in descendants(movements_page) if isinstance(w, h.ttk.Combobox))
+        assert len(movements.get_children()) == 2
+        filter_picker.set("Alacak")
+        filter_picker.event_generate("<<ComboboxSelected>>")
+        app.update()
+        assert not movements.get_children()
+        assert any("Listelenen 0/2" in w.cget("text") for w in descendants(movements_page) if isinstance(w, h.ttk.Label))
+        filter_picker.set("Borç")
+        filter_picker.event_generate("<<ComboboxSelected>>")
+        app.update()
+        assert len(movements.get_children()) == 2
+        movements.selection_set(movements.get_children()[0])
+        app.update()
+        assert any("Fiş No" in w.cget("text") and "Şantiye:" in w.cget("text") for w in descendants(movements_page) if isinstance(w, h.ttk.Label))
         back = next(w for w in descendants(card) if isinstance(w, h.ttk.Button) and "Carilere Dön" in w.cget("text"))
         back.invoke()
         app.update()

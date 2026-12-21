@@ -59,7 +59,7 @@ def verify():
             assert "40.5 m³" in page and "500.00" in page and "Mikser" in page, page
             assert "Tahsilat" not in page, page
         else:
-            assert "Tahsilat" in page and "3,750.00" in page, page
+            assert "Tahsilat" in page and "3.750,00" in page, page
 
     excel = profile / "Cari.xlsx"
     with patch.object(h.filedialog, "asksaveasfilename", return_value=str(excel)), \
