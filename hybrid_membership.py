@@ -40,6 +40,39 @@ class Memberships:
                 expires_at timestamptz NOT NULL
             )""")
 
+    def create_invitation(self, token):
+        code = secrets.token_urlsafe(32)
+        with self.connect() as db:
+            actor = self._administrator(db, token)
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_invitation (
+                digest bytea PRIMARY KEY, issued_by text NOT NULL,
+                expires_at timestamptz NOT NULL, used_at timestamptz)""")
+            db.execute("""INSERT INTO hybrid_member_invitation(digest,issued_by,expires_at)
+                VALUES (%s,%s,now()+interval '7 days')""", (sha256(code.encode("utf-8")).digest(), actor))
+            self._record_management(db, actor, "invitation_created", "7 days")
+        return code
+
+    def request_with_invitation(self, username, password, invitation):
+        username = user_key(username)
+        if not 12 <= len(password) <= 128:
+            raise ValueError("Password must contain 12–128 characters")
+        if not isinstance(invitation, str):
+            raise PermissionError("Invalid invitation")
+        salt = secrets.token_bytes(16)
+        digest = password_hash(password, salt)
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_invitation (
+                digest bytea PRIMARY KEY, issued_by text NOT NULL,
+                expires_at timestamptz NOT NULL, used_at timestamptz)""")
+            claim = db.execute("""UPDATE hybrid_member_invitation SET used_at=now()
+                WHERE digest=%s AND used_at IS NULL AND expires_at>now()
+                RETURNING issued_by""", (sha256(invitation.encode("utf-8")).digest(),)).fetchone()
+            if claim is None:
+                raise PermissionError("Invalid or expired invitation")
+            db.execute("""INSERT INTO hybrid_member(username,salt,password_hash,role,state)
+                VALUES (%s,%s,%s,'member','pending')""", (username,salt,digest))
+            self._record_management(db, claim[0], "invitation_used", username)
+
     def list_users(self, token):
         with self.connect() as db:
             self._administrator(db, token)
