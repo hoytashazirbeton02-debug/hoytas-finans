@@ -1,7 +1,7 @@
 name: v155 user management checks
 on:
   push:
-    branches: [feature/v155-user-management]
+    branches: [feature/v155-user-management, feature/v156-login-security]
   pull_request:
     branches: [main]
 jobs:
@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile changed modules
-        run: python -m py_compile hybrid_membership.py hybrid_membership_http.py hybrid_membership_client.py hybrid_desktop_membership.py
+        run: python -m py_compile hybrid_membership.py hybrid_membership_http.py hybrid_membership_client.py hybrid_desktop_membership.py hoytas.py
       - name: Test user management contracts
         run: python test_v155_membership.py
   windows-desktop:
