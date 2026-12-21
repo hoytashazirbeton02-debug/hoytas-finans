@@ -31,9 +31,14 @@ class Memberships:
                 state text NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
                 approved_by text REFERENCES hybrid_member(username)
             )""")
-            db.execute("ALTER TABLE hybrid_member DROP CONSTRAINT IF EXISTS hybrid_member_state_check")
-            db.execute("""ALTER TABLE hybrid_member ADD CONSTRAINT hybrid_member_state_check
-                CHECK (state IN ('pending', 'active', 'disabled'))""")
+            # Migrate older databases once; avoid an ACCESS EXCLUSIVE lock on every startup.
+            constraint = db.execute("""SELECT pg_get_constraintdef(c.oid)
+                FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+                WHERE t.relname='hybrid_member' AND c.conname='hybrid_member_state_check'""").fetchone()
+            if constraint and "'disabled'" not in constraint[0]:
+                db.execute("ALTER TABLE hybrid_member DROP CONSTRAINT hybrid_member_state_check")
+                db.execute("""ALTER TABLE hybrid_member ADD CONSTRAINT hybrid_member_state_check
+                    CHECK (state IN ('pending', 'active', 'disabled'))""")
             db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_session (
                 digest bytea PRIMARY KEY,
                 username text NOT NULL REFERENCES hybrid_member(username),
