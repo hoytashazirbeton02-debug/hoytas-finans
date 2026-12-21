@@ -42,6 +42,7 @@ class MembershipHTTP:
             ("/membership/request", True), ("/membership/login", True), ("/membership/setup", True),
             ("/membership/pending", False), ("/membership/approve", True),
             ("/membership/users", False), ("/membership/audit", False),
+            ("/membership/create-invitation", True),
             ("/membership/change-password", True), ("/membership/reset-password", True),
             ("/membership/update-user", True), ("/membership/delete-user", True),
         }:
@@ -67,14 +68,17 @@ class MembershipHTTP:
                 self.memberships.bootstrap_admin(data["username"], data["password"])
                 return 201, {"status": "active"}
             if path == "/membership/request":
-                if not compare_digest(token.encode("utf-8"), self.invitation):
-                    return 403, {"code": "invitation_required"}
-                self.memberships.request(data["username"], data["password"])
+                if compare_digest(token.encode("utf-8"), self.invitation):
+                    self.memberships.request(data["username"], data["password"])
+                else:
+                    self.memberships.request_with_invitation(data["username"], data["password"], token)
                 return 202, {"status": "pending"}
             if path == "/membership/login":
                 session = self.memberships.login(data["username"], data["password"])
                 return 200, {"session": session, "role": self.memberships.session_role(session),
                              "username": user_key(data["username"])}
+            if path == "/membership/create-invitation":
+                return 201, {"invitation": self.memberships.create_invitation(token)}
             if path == "/membership/users":
                 return 200, {"users": self.memberships.list_users(token)}
             if path == "/membership/audit":
