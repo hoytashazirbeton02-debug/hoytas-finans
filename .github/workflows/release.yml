@@ -1,11 +1,13 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v156-login-security]
+    branches: [feature/v157-supplier-ledger]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
       - 'test_advance_offset.py'
+      - 'test_v157_supplier.py'
+      - 'CANLI_GUNCELLEME.json'
       - 'DEGISIKLIKLER_v*.txt'
       - 'Baslat.vbs'
       - 'Baslat.bat'
@@ -63,6 +65,9 @@ jobs:
           python test_v154_cari_reports.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v157_supplier.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v136_forms.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -77,7 +82,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v156-login-security'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v157-supplier-ledger'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
