@@ -179,7 +179,7 @@ jobs:
             echo "Shared-use channel already serves v$current_version"
             exit 0
           fi
-          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)"
+          commit="$GITHUB_SHA"
           url="https://github.com/$GITHUB_REPOSITORY/archive/$commit.zip"
           archive="$(mktemp)"
           trap 'rm -f "$archive"' EXIT
