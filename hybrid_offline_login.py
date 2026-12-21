@@ -1,4 +1,4 @@
-"""Short-lived Windows emergency access for the primary replica."""
+"""Time-limited Windows emergency access for an authenticated replica."""
 from datetime import datetime, timedelta, timezone
 from hashlib import pbkdf2_hmac
 from hmac import compare_digest
@@ -17,11 +17,11 @@ class OfflineLogin:
         self.endpoint = endpoint
 
     def remember(self, account, password):
-        if account["role"] != "admin":
+        if account.get("role") not in ("admin", "member") or not account.get("session") or not self.database.is_file():
             return
         salt = token_bytes(32)
         entry = {
-            "name": account["username"], "endpoint": self.endpoint,
+            "name": account["username"], "role": account["role"], "endpoint": self.endpoint,
             "database": str(self.database.resolve()),
             "time": datetime.now(timezone.utc).isoformat(),
             "salt": salt.hex(), "digest": self.digest(password, salt).hex(),
@@ -44,16 +44,17 @@ class OfflineLogin:
                 raise ValueError("Geçersiz kayıt")
             entry = json.loads(protect(encrypted, decrypt=True))
             age = datetime.now(timezone.utc) - datetime.fromisoformat(entry["time"])
-            if not timedelta(0) <= age < timedelta(hours=24):
+            if not timedelta(0) <= age < timedelta(days=30):
                 raise ValueError("Süre doldu")
-            if (entry["endpoint"] != self.endpoint or entry["database"] != str(self.database.resolve())
+            if (not self.database.is_file() or entry["role"] not in ("admin", "member")
+                    or entry["endpoint"] != self.endpoint or entry["database"] != str(self.database.resolve())
                     or entry["name"].casefold() != username.casefold()
                     or not compare_digest(self.digest(password, bytes.fromhex(entry["salt"])),
                                           bytes.fromhex(entry["digest"]))):
                 raise ValueError("Bilgiler uyuşmadı")
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            raise RuntimeError("Çevrimdışı giriş doğrulanamadı. Bu bilgisayarda son 24 saat içinde yönetici olarak merkezi giriş yapmış olmanız gerekir.") from None
-        return {"username": entry["name"], "role": "admin", "session": None}
+            raise RuntimeError("Çevrimdışı giriş doğrulanamadı. Bu bilgisayarda son 30 gün içinde güncel sürümle onaylı merkezi giriş yapmış olmanız gerekir.") from None
+        return {"username": entry["name"], "role": entry["role"], "session": None}
 
     @staticmethod
     def digest(password, salt):

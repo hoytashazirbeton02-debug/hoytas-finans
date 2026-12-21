@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 152
+APP_VERSION = 153
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1555,7 +1555,7 @@ class HoytasApp(tk.Tk):
 
         from hybrid_offline_login import OfflineLogin
 
-        offline = OfflineLogin(database, self.membership_client.url) if setup_admin and os.name == "nt" else None
+        offline = OfflineLogin(database, self.membership_client.url) if os.name == "nt" else None
         account = sign_in(self, self.membership_client, setup_admin=setup_admin, prepare=prepare, offline=offline)
         if account is None:
             self.destroy()

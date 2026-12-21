@@ -52,16 +52,29 @@ def verify(*, desktop=False):
     protection = nullcontext() if os.name == "nt" else patch("hybrid_offline_login.protect", cipher)
     with protection:
         rejects(offline, admin["username"], "test-password")
-        offline.remember({"username": "member", "role": "member"}, "test-password")
+        offline.remember({"username": "member", "role": "member", "session": None}, "test-password")
         assert not offline.path.exists()
         offline.remember(admin, "test-password")
         payload = json.loads(cipher(offline.path.read_bytes(), decrypt=True))
         assert "central-session" not in repr(payload) and "test-password" not in repr(payload)
         rejects(offline, admin["username"], "wrong-password")
         rejects(OfflineLogin(primary, "https://other.invalid"), admin["username"], "test-password")
-        payload["time"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        payload["time"] = (datetime.now(timezone.utc) - timedelta(days=29)).isoformat()
+        offline.path.write_bytes(cipher(json.dumps(payload).encode()))
+        assert offline.login(admin["username"], "test-password")["role"] == "admin"
+        payload["time"] = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
         offline.path.write_bytes(cipher(json.dumps(payload).encode()))
         rejects(offline, admin["username"], "test-password")
+        member = {"username": "deneme-member", "role": "member", "session": "central-session"}
+        second_offline = OfflineLogin(secondary, endpoint)
+        second_offline.remember(member, "test-password")
+        assert second_offline.login(member["username"], "test-password") == {"username": member["username"], "role": "member", "session": None}
+        rejects(second_offline, admin["username"], "test-password")
+        entry = json.loads(cipher(second_offline.path.read_bytes(), decrypt=True))
+        for bad_role in ("owner", "", None):
+            entry["role"] = bad_role
+            second_offline.path.write_bytes(cipher(json.dumps(entry).encode()))
+            rejects(second_offline, member["username"], "test-password")
         offline.remember(admin, "test-password")
         account = OfflineLogin(primary, endpoint).login(admin["username"], "test-password")
         assert account == {"username": admin["username"], "role": "admin", "session": None}

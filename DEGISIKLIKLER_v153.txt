@@ -1,0 +1,4 @@
+HOYTAŞ v153: Güvenli çevrimdışı giriş
+- Her iki bilgisayarda onaylı merkezi girişten sonra, 30 gün çevrimdışı erişim.
+- Çalışan ve yönetici rolleri korunur; Windows DPAPI koruması, parola ve cihaz/veritabanı bağlama kontrolleri sürer.
+- Yeni sürümle bir defa internet üzerinden giriş gerekir. Bağlantı geldiğinde yeniden merkezi giriş yapılarak bekleyen işlemler eşitlenir.
