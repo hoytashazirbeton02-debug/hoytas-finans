@@ -3398,6 +3398,19 @@ class HoytasApp(tk.Tk):
             if not final_path:
                 return False
             os.makedirs(os.path.dirname(os.path.abspath(final_path)), exist_ok=True)
+            # Repeated exports of the same report must not silently create duplicates.
+            # If identical, keep the existing PDF and report its exact location.
+            if os.path.isfile(final_path):
+                with open(final_path, "rb") as existing:
+                    if existing.read() == data:
+                        messagebox.showinfo("PDF zaten kayıtlı",
+                            "Aynı PDF zaten bu konumda mevcut. Yeni bir kopya oluşturulmadı.\\n\\n" +
+                            os.path.abspath(final_path), parent=self)
+                        return True
+                if not messagebox.askyesno("PDF dosyası mevcut",
+                    "Bu isimde farklı içerikli bir PDF zaten var. Üzerine yazılsın mı?\\n\\n" +
+                    os.path.abspath(final_path), parent=self):
+                    return False
             shutil.copy2(preview_path, final_path)
             with open(final_path, "rb") as stream:
                 saved = stream.read()
@@ -3405,6 +3418,7 @@ class HoytasApp(tk.Tk):
                 try: os.remove(final_path)
                 except OSError: pass
                 raise RuntimeError("Kaydedilen PDF doğrulamadan geçmedi; hatalı dosya kaldırıldı.")
+            messagebox.showinfo("PDF kaydedildi", "Dosya kaydedildi:\\n\\n" + os.path.abspath(final_path), parent=self)
             return True
         finally:
             if preview_path and os.path.exists(preview_path):
