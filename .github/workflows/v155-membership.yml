@@ -1,0 +1,18 @@
+name: v155 user management checks
+on:
+  push:
+    branches: [feature/v155-user-management]
+  pull_request:
+    branches: [main]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile changed modules
+        run: python -m py_compile hybrid_membership.py hybrid_membership_http.py hybrid_membership_client.py hybrid_desktop_membership.py
+      - name: Test user management contracts
+        run: python test_v155_membership.py
