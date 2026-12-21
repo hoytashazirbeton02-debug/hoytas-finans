@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [release-v155-user-management]
+    branches: [feature/v156-login-security]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -77,7 +77,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release-v155-user-management'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v156-login-security'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
