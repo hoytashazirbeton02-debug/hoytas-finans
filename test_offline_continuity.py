@@ -19,7 +19,7 @@ from hybrid_membership_client import MembershipClient
 from hybrid_runtime import start_background_sync
 from hybrid_identity import configure_identity
 from hybrid_inbound import apply_batch
-from hybrid_offline_login import OfflineLogin
+from hybrid_offline_login import OfflineLogin, OFFLINE_VALIDITY_DAYS
 from login_memory import protect
 
 
@@ -59,7 +59,10 @@ def verify(*, desktop=False):
         assert "central-session" not in repr(payload) and "test-password" not in repr(payload)
         rejects(offline, admin["username"], "wrong-password")
         rejects(OfflineLogin(primary, "https://other.invalid"), admin["username"], "test-password")
-        payload["time"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        payload["time"] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        offline.path.write_bytes(cipher(json.dumps(payload).encode()))
+        assert offline.login(admin["username"], "test-password")["session"] is None
+        payload["time"] = (datetime.now(timezone.utc) - timedelta(days=OFFLINE_VALIDITY_DAYS, seconds=1)).isoformat()
         offline.path.write_bytes(cipher(json.dumps(payload).encode()))
         rejects(offline, admin["username"], "test-password")
         offline.remember(admin, "test-password")
