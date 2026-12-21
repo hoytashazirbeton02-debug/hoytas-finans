@@ -100,6 +100,64 @@ class Memberships:
             return [{"actor": r[0], "action": r[1], "target": r[2], "date": str(r[3])}
                     for r in db.execute("SELECT actor,action,target,changed_at FROM hybrid_member_audit ORDER BY id DESC LIMIT 200").fetchall()]
 
+
+    def set_recovery(self, token, password, question, answer):
+        if not isinstance(question, str) or not 8 <= len(question.strip()) <= 160:
+            raise ValueError("Invalid recovery question")
+        if not isinstance(answer, str) or not 8 <= len(answer.strip()) <= 128:
+            raise ValueError("Invalid recovery answer")
+        with self.connect() as db:
+            username, _ = self._session_account(db, token)
+            row = db.execute("SELECT salt,password_hash FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if not compare_digest(password_hash(password, row[0]), row[1]):
+                raise PermissionError("Invalid password")
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            salt = secrets.token_bytes(16)
+            digest = password_hash(answer.strip().casefold(), salt)
+            db.execute("""INSERT INTO hybrid_member_recovery(username,question,salt,answer_hash)
+                VALUES (%s,%s,%s,%s) ON CONFLICT(username) DO UPDATE
+                SET question=excluded.question,salt=excluded.salt,answer_hash=excluded.answer_hash""",
+                (username,question.strip(),salt,digest))
+            self._record_management(db, username, "recovery_configured", username)
+
+    def recovery_question(self, username):
+        username = user_key(username)
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            row = db.execute("""SELECT r.question FROM hybrid_member_recovery r
+                JOIN hybrid_member m USING(username) WHERE r.username=%s AND m.state='active'""",
+                (username,)).fetchone()
+            return row[0] if row else None
+
+    def recover_password(self, username, answer, new_password):
+        username = user_key(username)
+        if not isinstance(answer, str) or not 8 <= len(answer.strip()) <= 128:
+            raise ValueError("Invalid recovery answer")
+        if not isinstance(new_password, str) or not 12 <= len(new_password) <= 128:
+            raise ValueError("Invalid password")
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_recovery (
+                username text PRIMARY KEY REFERENCES hybrid_member(username) ON DELETE CASCADE,
+                question text NOT NULL, salt bytea NOT NULL, answer_hash bytea NOT NULL)""")
+            row = db.execute("""SELECT r.salt,r.answer_hash FROM hybrid_member_recovery r
+                JOIN hybrid_member m USING(username)
+                WHERE r.username=%s AND m.state='active' FOR UPDATE OF r""",
+                (username,)).fetchone()
+            salt = row[0] if row else bytes(16)
+            digest = password_hash(answer.strip().casefold(), salt)
+            if row is None or not compare_digest(digest, row[1]):
+                raise PermissionError("Invalid recovery answer")
+            new_salt = secrets.token_bytes(16)
+            db.execute("UPDATE hybrid_member SET salt=%s,password_hash=%s WHERE username=%s",
+                       (new_salt,password_hash(new_password,new_salt),username))
+            db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            db.execute("DELETE FROM hybrid_member_recovery WHERE username=%s", (username,))
+            self._record_management(db, username, "password_recovered", username)
+
     def change_password(self, token, old_password, new_password):
         if not 12 <= len(new_password) <= 128:
             raise ValueError("Password must contain 12–128 characters")
