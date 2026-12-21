@@ -52,7 +52,7 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
     account = None
     status = tk.StringVar(window, "")
     ttk.Label(frame, textvariable=status, wraplength=320).grid(
-        row=8, column=0, columnspan=2, pady=(10, 0), sticky="w")
+        row=9, column=0, columnspan=2, pady=(10, 0), sticky="w")
     Thread(target=client.warm_up, name="HOYTAS-LoginWake", daemon=True).start()
 
     def credentials():
@@ -163,14 +163,56 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
         run_request(window, controls, change, changed)
 
     def forgot_password():
-        messagebox.showinfo(
-            "Şifremi unuttum",
-            "Şifrenizi bilmiyorsanız yöneticiden şifre sıfırlama isteyin. "
-            "Yönetici, Diğer > Sistem > Kullanıcı Yönetimi > Şifre Sıfırla "
-            "bölümünden yeni şifre tanımlayabilir. "
-            "Güvenlik için doğrulanmamış hesaplara giriş ekranından otomatik şifre verilmez.",
-            parent=window,
-        )
+        name = username.get().strip()
+        if not name:
+            messagebox.showwarning("Şifremi unuttum", "Önce kullanıcı adınızı girin.", parent=window)
+            return
+        def show_question(question):
+            if not question:
+                messagebox.showinfo("Şifremi unuttum",
+                    "Bu hesapta güvenlik sorusu tanımlanmamış. Yöneticiden şifre sıfırlama isteyin.",
+                    parent=window)
+                return
+            answer = simpledialog.askstring("Güvenlik sorusu", question, show="*", parent=window)
+            if answer is None:
+                return
+            new = simpledialog.askstring("Yeni şifre", "Yeni şifre (en az 12 karakter)", show="*", parent=window)
+            if new is None:
+                return
+            if not 12 <= len(new) <= 128:
+                messagebox.showwarning("Şifre", "Şifre 12–128 karakter olmalı.", parent=window)
+                return
+            def done(_):
+                password.delete(0, "end")
+                fields.save(name, "", False)
+                messagebox.showinfo("HOYTAŞ",
+                    "Şifreniz yenilendi. Güvenlik sorusunu giriş yaptıktan sonra yeniden tanımlayın.",
+                    parent=window)
+            run_request(window, controls, lambda: client.recover_password(name, answer, new), done)
+        run_request(window, controls, lambda: client.recovery_question(name), show_question)
+
+    def configure_recovery():
+        name, secret = credentials()
+        if not name or not secret:
+            messagebox.showwarning("Güvenlik sorusu",
+                "Önce kullanıcı adı ve mevcut şifrenizi girin.", parent=window)
+            return
+        question = simpledialog.askstring("Güvenlik sorusu",
+            "Yalnızca sizin bileceğiniz bir soru yazın (8–160 karakter).", parent=window)
+        if question is None:
+            return
+        answer = simpledialog.askstring("Güvenlik cevabı",
+            "Cevabınız (en az 8 karakter)", show="*", parent=window)
+        if answer is None:
+            return
+        if not 8 <= len(question.strip()) <= 160 or not 8 <= len(answer.strip()) <= 128:
+            messagebox.showwarning("Güvenlik sorusu", "Soru ve cevap en az 8 karakter olmalı.", parent=window)
+            return
+        def configure():
+            session = client.login(name, secret)["session"]
+            return client.set_recovery(session, secret, question, answer)
+        run_request(window, controls, configure,
+            lambda _: messagebox.showinfo("HOYTAŞ", "Güvenlik sorunuz kaydedildi.", parent=window))
 
     login_button = ttk.Button(frame, text="Giriş Yap", command=login)
     request_button = ttk.Button(frame, text="Yeni Üye Ol", command=request)
@@ -182,13 +224,16 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
     change_button.grid(row=5, column=0, pady=(8, 0))
     forgot_button.grid(row=5, column=1, pady=(8, 0))
     controls.extend([change_button, forgot_button])
+    recovery_button = ttk.Button(frame, text="Güvenlik Sorumu Belirle", command=configure_recovery)
+    recovery_button.grid(row=6, column=0, columnspan=2, pady=(8, 0))
+    controls.append(recovery_button)
     if setup_admin:
         setup_button = ttk.Button(frame, text="İlk Yönetici Hesabını Oluştur", command=setup)
-        setup_button.grid(row=6, column=0, columnspan=2, pady=(8, 0))
+        setup_button.grid(row=7, column=0, columnspan=2, pady=(8, 0))
         controls.append(setup_button)
     if offline is not None and offline.path.is_file():
         offline_button = ttk.Button(frame, text="Çevrimdışı Giriş", command=login_offline)
-        offline_button.grid(row=7, column=0, columnspan=2, pady=(8, 0))
+        offline_button.grid(row=8, column=0, columnspan=2, pady=(8, 0))
         controls.append(offline_button)
     password.bind("<Return>", lambda _: login())
     username.focus_set()
