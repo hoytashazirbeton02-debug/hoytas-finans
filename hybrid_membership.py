@@ -28,7 +28,7 @@ class Memberships:
                 salt bytea NOT NULL,
                 password_hash bytea NOT NULL,
                 role text NOT NULL CHECK (role IN ('admin', 'member')),
-                state text NOT NULL CHECK (state IN ('pending', 'active')),
+                state text NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
                 approved_by text REFERENCES hybrid_member(username)
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_session (
@@ -36,6 +36,103 @@ class Memberships:
                 username text NOT NULL REFERENCES hybrid_member(username),
                 expires_at timestamptz NOT NULL
             )""")
+
+    def list_users(self, token):
+        with self.connect() as db:
+            self._administrator(db, token)
+            return [{"username": r[0], "role": r[1], "state": r[2]} for r in db.execute(
+                "SELECT username,role,state FROM hybrid_member ORDER BY username").fetchall()]
+
+    def _record_management(self, db, actor, action, target):
+        db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_audit (
+            id bigserial PRIMARY KEY, actor text NOT NULL, action text NOT NULL,
+            target text NOT NULL, changed_at timestamptz NOT NULL DEFAULT now())""")
+        db.execute("INSERT INTO hybrid_member_audit(actor,action,target) VALUES (%s,%s,%s)",
+                   (actor, action, target))
+
+    def audit(self, token):
+        with self.connect() as db:
+            self._administrator(db, token)
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_audit (
+                id bigserial PRIMARY KEY, actor text NOT NULL, action text NOT NULL,
+                target text NOT NULL, changed_at timestamptz NOT NULL DEFAULT now())""")
+            return [{"actor": r[0], "action": r[1], "target": r[2], "date": str(r[3])}
+                    for r in db.execute("SELECT actor,action,target,changed_at FROM hybrid_member_audit ORDER BY id DESC LIMIT 200").fetchall()]
+
+    def change_password(self, token, old_password, new_password):
+        if not 12 <= len(new_password) <= 128:
+            raise ValueError("Password must contain 12–128 characters")
+        with self.connect() as db:
+            username, _ = self._session_account(db, token)
+            row = db.execute("SELECT salt,password_hash FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if not compare_digest(password_hash(old_password, row[0]), row[1]):
+                raise PermissionError("Invalid current password")
+            salt = secrets.token_bytes(16)
+            db.execute("UPDATE hybrid_member SET salt=%s,password_hash=%s WHERE username=%s",
+                       (salt,password_hash(new_password,salt),username))
+            db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            self._record_management(db, username, "password_changed", username)
+
+    def reset_password(self, token, username, new_password):
+        if not 12 <= len(new_password) <= 128:
+            raise ValueError("Password must contain 12–128 characters")
+        username = user_key(username)
+        with self.connect() as db:
+            actor = self._administrator(db, token)
+            row = db.execute("SELECT role FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if row is None or (row[0] == "admin" and actor != username):
+                raise PermissionError("Cannot reset this account")
+            salt = secrets.token_bytes(16)
+            db.execute("UPDATE hybrid_member SET salt=%s,password_hash=%s WHERE username=%s",
+                       (salt,password_hash(new_password,salt),username))
+            db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            self._record_management(db, actor, "password_reset", username)
+
+    def update_user(self, token, username, *, role=None, state=None):
+        username = user_key(username)
+        if role is not None and role not in ("admin", "member"):
+            raise ValueError("Invalid role")
+        if state is not None and state not in ("active", "disabled"):
+            raise ValueError("Invalid state")
+        if role is None and state is None:
+            raise ValueError("No changes")
+        with self.connect() as db:
+            actor = self._administrator(db, token)
+            db.execute("LOCK TABLE hybrid_member IN SHARE ROW EXCLUSIVE MODE")
+            row = db.execute("SELECT role,state FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if row is None:
+                raise ValueError("Account not found")
+            next_role, next_state = role or row[0], state or row[1]
+            if username == actor and (next_role != "admin" or next_state != "active"):
+                raise PermissionError("Cannot disable or demote your own account")
+            if row[0] == "admin" and row[1] == "active" and (next_role != "admin" or next_state != "active"):
+                count = db.execute("SELECT count(*) FROM hybrid_member WHERE role='admin' AND state='active'").fetchone()[0]
+                if count <= 1:
+                    raise PermissionError("Last administrator must remain active")
+            db.execute("UPDATE hybrid_member SET role=%s,state=%s WHERE username=%s",
+                       (next_role,next_state,username))
+            if next_role != row[0] or next_state != "active":
+                db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            self._record_management(db, actor, "user_updated", username)
+
+    def delete_user(self, token, username):
+        username = user_key(username)
+        with self.connect() as db:
+            actor = self._administrator(db, token)
+            if username == actor:
+                raise PermissionError("Cannot delete your own account")
+            db.execute("LOCK TABLE hybrid_member IN SHARE ROW EXCLUSIVE MODE")
+            row = db.execute("SELECT role,state FROM hybrid_member WHERE username=%s FOR UPDATE", (username,)).fetchone()
+            if row is None:
+                raise ValueError("Account not found")
+            if row[0] == "admin" and row[1] == "active":
+                count = db.execute("SELECT count(*) FROM hybrid_member WHERE role='admin' AND state='active'").fetchone()[0]
+                if count <= 1:
+                    raise PermissionError("Last administrator must remain active")
+            db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            db.execute("UPDATE hybrid_member SET approved_by=NULL WHERE approved_by=%s", (username,))
+            db.execute("DELETE FROM hybrid_member WHERE username=%s", (username,))
+            self._record_management(db, actor, "user_deleted", username)
 
     def request(self, username, password):
         self._create(username, password, bootstrap=False)
