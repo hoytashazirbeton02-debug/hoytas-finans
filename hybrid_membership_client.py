@@ -50,6 +50,9 @@ class MembershipClient:
     def approve(self, session, username):
         return self._call("approve", {"username": username}, session)
 
+    def create_invitation(self, session):
+        return self._call("create-invitation", {}, session)["invitation"]
+
     def users(self, session):
         return self._call("users", token=session)["users"]
 
