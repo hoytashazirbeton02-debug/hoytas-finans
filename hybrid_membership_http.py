@@ -58,7 +58,7 @@ class MembershipHTTP:
                 if not 0 < size <= 4096:
                     return 400, {"code": "invalid_request"}
                 data = json.loads(handler.rfile.read(size))
-                if not isinstance(data, dict) or (path not in ("/membership/change-password",) and not isinstance(data.get("username"), str)):
+                if not isinstance(data, dict) or (path not in ("/membership/change-password", "/membership/create-invitation") and not isinstance(data.get("username"), str)):
                     return 400, {"code": "invalid_request"}
             if path in ("/membership/request", "/membership/login", "/membership/setup") and not isinstance(data.get("password"), str):
                 return 400, {"code": "invalid_request"}
