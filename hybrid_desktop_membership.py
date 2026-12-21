@@ -159,40 +159,144 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
 
 
 def manage_pending(parent, client, session, publish=None):
+    """Administrator console for central accounts (never local SQLite accounts)."""
     window = tk.Toplevel(parent)
-    window.title("HOYTAŞ - Üyelik Onayları")
+    window.title("HOYTAŞ | Kullanıcı Yönetimi")
     window.transient(parent)
     window.grab_set()
-    frame = ttk.Frame(window, padding=18)
+    window.geometry("850x570")
+    frame = ttk.Frame(window, padding=16)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Onay bekleyen başvurular").pack(anchor="w")
-    pending = tk.Listbox(frame, width=42, height=8, exportselection=False)
-    pending.pack(fill="both", expand=True, pady=8)
+    ttk.Label(frame, text="Merkezi Kullanıcı Yönetimi",
+              font=("Segoe UI", 16, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="Hesap işlemleri iki bilgisayar için merkezi olarak uygulanır. "
+              "Cari ve beton kayıtları bu ekrandan silinmez.").pack(anchor="w", pady=(2, 10))
+    search = tk.StringVar()
+    ttk.Entry(frame, textvariable=search, width=35).pack(anchor="w", pady=(0, 8))
+    columns = ("username", "role", "state")
+    tree = ttk.Treeview(frame, columns=columns, show="headings", height=12)
+    for key, title, width in (("username", "Kullanıcı", 310),
+                               ("role", "Yetki", 160), ("state", "Durum", 160)):
+        tree.heading(key, text=title)
+        tree.column(key, width=width)
+    tree.pack(fill="both", expand=True)
+    status = tk.StringVar(value="")
+    ttk.Label(frame, textvariable=status).pack(anchor="w", pady=(6, 4))
+    users = []
+    controls = []
+
+    def selected():
+        chosen = tree.selection()
+        if not chosen:
+            messagebox.showinfo("Kullanıcı seçin", "Önce listeden kullanıcı seçin.", parent=window)
+            return None
+        return tree.item(chosen[0], "values")
+
+    def display(rows):
+        users[:] = rows
+        tree.delete(*tree.get_children())
+        term = search.get().strip().casefold()
+        for user in users:
+            if term and term not in user["username"].casefold():
+                continue
+            tree.insert("", "end", values=(user["username"],
+                "Yönetici" if user["role"] == "admin" else "Personel",
+                {"active": "Aktif", "pending": "Onay bekliyor", "disabled": "Pasif"}.get(user["state"], user["state"])))
 
     def refresh():
-        def display(names):
-            pending.delete(0, "end")
-            for name in names:
-                pending.insert("end", name)
+        run_request(window, controls, lambda: client.users(session), display)
 
-        run_request(window, controls, lambda: client.pending(session), display)
+    def execute(work, label):
+        def done(_):
+            status.set(label)
+            refresh()
+        run_request(window, controls, work, done)
 
     def approve():
-        selection = pending.curselection()
-        if not selection:
-            return
-        name = pending.get(selection[0])
-        if messagebox.askyesno("Üyelik onayı", f"{name} hesabını onaylıyor musunuz?", parent=window):
-            run_request(window, controls, lambda: client.approve(session, name), lambda _: refresh())
+        row = selected()
+        if row and row[2] == "Onay bekliyor" and messagebox.askyesno(
+                "Üyelik onayı", row[0] + " onaylansın mı?", parent=window):
+            execute(lambda: client.approve(session, row[0]), "Üyelik onaylandı.")
 
-    controls = [ttk.Button(frame, text="Yenile", command=refresh),
-                ttk.Button(frame, text="Onayla", command=approve)]
+    def toggle():
+        row = selected()
+        if not row:
+            return
+        state = "disabled" if row[2] == "Aktif" else "active"
+        if messagebox.askyesno("Durum değiştir", row[0] + " hesabının durumu değiştirilsin mi?", parent=window):
+            execute(lambda: client.update_user(session, row[0], state=state), "Hesap durumu güncellendi.")
+
+    def role():
+        row = selected()
+        if not row:
+            return
+        new_role = "member" if row[1] == "Yönetici" else "admin"
+        label = "Personel" if new_role == "member" else "Yönetici"
+        if messagebox.askyesno("Yetki değiştir", row[0] + " kullanıcısına " + label + " yetkisi verilsin mi?", parent=window):
+            execute(lambda: client.update_user(session, row[0], role=new_role), "Yetki güncellendi.")
+
+    def reset():
+        row = selected()
+        if not row:
+            return
+        secret = simpledialog.askstring("Şifre sıfırla", row[0] + " için yeni şifre (en az 12 karakter)",
+                                        show="*", parent=window)
+        if secret is not None:
+            if len(secret) < 12:
+                return messagebox.showwarning("Şifre", "En az 12 karakter gerekli.", parent=window)
+            execute(lambda: client.reset_password(session, row[0], secret), "Şifre sıfırlandı. Kullanıcı yeniden giriş yapmalı.")
+
+    def change_own():
+        old = simpledialog.askstring("Şifre değiştir", "Mevcut şifreniz", show="*", parent=window)
+        if old is None:
+            return
+        new = simpledialog.askstring("Şifre değiştir", "Yeni şifre (en az 12 karakter)", show="*", parent=window)
+        if new is None:
+            return
+        if len(new) < 12:
+            return messagebox.showwarning("Şifre", "En az 12 karakter gerekli.", parent=window)
+        execute(lambda: client.change_password(session, old, new), "Şifreniz değişti. Yeniden giriş yapın.")
+
+    def delete():
+        row = selected()
+        if not row:
+            return
+        if messagebox.askyesno("Üyelik sil", row[0] + " hesabı kalıcı silinsin mi? Muhasebe kayıtları korunur.",
+                               icon="warning", parent=window):
+            execute(lambda: client.delete_user(session, row[0]), "Kullanıcı silindi.")
+
+    def history():
+        def show(events):
+            dialog = tk.Toplevel(window)
+            dialog.title("Üyelik İşlem Geçmişi")
+            dialog.geometry("780x420")
+            log = tk.Text(dialog, wrap="word", state="normal")
+            log.pack(fill="both", expand=True)
+            for event in events:
+                log.insert("end", f"{event['date']} | {event['actor']} | {event['action']} | {event['target']}\n")
+            log.configure(state="disabled")
+        run_request(window, controls, lambda: client.audit(session), show)
+
+    search.trace_add("write", lambda *_: display(users[:]))
+    actions = ttk.Frame(frame)
+    actions.pack(fill="x", pady=(8, 0))
+    buttons = [
+        ("Yenile", refresh), ("Onayla", approve), ("Aktif / Pasif", toggle),
+        ("Yetki Değiştir", role), ("Şifre Sıfırla", reset),
+        ("Şifremi Değiştir", change_own), ("Kullanıcı Sil", delete),
+        ("İşlem Geçmişi", history),
+    ]
+    for i, (label, action) in enumerate(buttons):
+        button = ttk.Button(actions, text=label, command=action)
+        button.grid(row=i // 4, column=i % 4, sticky="ew", padx=3, pady=3)
+        controls.append(button)
+    for i in range(4):
+        actions.columnconfigure(i, weight=1)
     if publish is not None:
         def publish_baseline():
             run_request(window, controls, publish, lambda _: messagebox.showinfo(
                 "HOYTAŞ", "Başlangıç kayıtları onaylı bilgisayarlar için hazır.", parent=window))
-
-        controls.append(ttk.Button(frame, text="Başlangıç Kayıtlarını Paylaş", command=publish_baseline))
-    for control in controls:
-        control.pack(side="left", padx=(0, 8))
+        button = ttk.Button(frame, text="Başlangıç Kayıtlarını Paylaş", command=publish_baseline)
+        button.pack(anchor="w", pady=5)
+        controls.append(button)
     refresh()
