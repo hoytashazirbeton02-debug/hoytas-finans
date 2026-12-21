@@ -1,4 +1,4 @@
-"""Short-lived Windows emergency access for the primary replica."""
+"""Time-limited Windows emergency access for the primary replica."""
 from datetime import datetime, timedelta, timezone
 from hashlib import pbkdf2_hmac
 from hmac import compare_digest
@@ -8,6 +8,9 @@ from secrets import token_bytes
 from tempfile import NamedTemporaryFile
 
 from login_memory import protect
+
+
+OFFLINE_VALIDITY_DAYS = 30
 
 
 class OfflineLogin:
@@ -44,7 +47,7 @@ class OfflineLogin:
                 raise ValueError("Geçersiz kayıt")
             entry = json.loads(protect(encrypted, decrypt=True))
             age = datetime.now(timezone.utc) - datetime.fromisoformat(entry["time"])
-            if not timedelta(0) <= age < timedelta(hours=24):
+            if not timedelta(0) <= age < timedelta(days=OFFLINE_VALIDITY_DAYS):
                 raise ValueError("Süre doldu")
             if (entry["endpoint"] != self.endpoint or entry["database"] != str(self.database.resolve())
                     or entry["name"].casefold() != username.casefold()
@@ -52,7 +55,7 @@ class OfflineLogin:
                                           bytes.fromhex(entry["digest"]))):
                 raise ValueError("Bilgiler uyuşmadı")
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            raise RuntimeError("Çevrimdışı giriş doğrulanamadı. Bu bilgisayarda son 24 saat içinde yönetici olarak merkezi giriş yapmış olmanız gerekir.") from None
+            raise RuntimeError("Çevrimdışı giriş doğrulanamadı. Bu bilgisayarda son 30 gün içinde yönetici olarak merkezi giriş yapmış olmanız gerekir.") from None
         return {"username": entry["name"], "role": "admin", "session": None}
 
     @staticmethod
