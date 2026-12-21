@@ -31,14 +31,11 @@ class Memberships:
                 state text NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
                 approved_by text REFERENCES hybrid_member(username)
             )""")
-            # Migrate older databases once; avoid an ACCESS EXCLUSIVE lock on every startup.
-            constraint = db.execute("""SELECT pg_get_constraintdef(c.oid)
-                FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
-                WHERE t.relname='hybrid_member' AND c.conname='hybrid_member_state_check'""").fetchone()
-            if constraint and "'disabled'" not in constraint[0]:
-                db.execute("ALTER TABLE hybrid_member DROP CONSTRAINT hybrid_member_state_check")
-                db.execute("""ALTER TABLE hybrid_member ADD CONSTRAINT hybrid_member_state_check
-                    CHECK (state IN ('pending', 'active', 'disabled'))""")
+            # Legacy tables may be owned by another role; never ALTER them at startup.
+            db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_disabled (
+                username text PRIMARY KEY,
+                disabled_at timestamptz NOT NULL DEFAULT now()
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_session (
                 digest bytea PRIMARY KEY,
                 username text NOT NULL REFERENCES hybrid_member(username),
@@ -82,7 +79,10 @@ class Memberships:
         with self.connect() as db:
             self._administrator(db, token)
             return [{"username": r[0], "role": r[1], "state": r[2]} for r in db.execute(
-                "SELECT username,role,state FROM hybrid_member ORDER BY username").fetchall()]
+                """SELECT m.username,m.role,
+                    CASE WHEN d.username IS NOT NULL THEN 'disabled' ELSE m.state END
+                    FROM hybrid_member m LEFT JOIN hybrid_member_disabled d ON d.username=m.username
+                    ORDER BY m.username""").fetchall()]
 
     def _record_management(self, db, actor, action, target):
         db.execute("""CREATE TABLE IF NOT EXISTS hybrid_member_audit (
@@ -151,7 +151,11 @@ class Memberships:
                 if count <= 1:
                     raise PermissionError("Last administrator must remain active")
             db.execute("UPDATE hybrid_member SET role=%s,state=%s WHERE username=%s",
-                       (next_role,next_state,username))
+                       (next_role, "active" if next_state == "disabled" else next_state, username))
+            if next_state == "disabled":
+                db.execute("INSERT INTO hybrid_member_disabled(username) VALUES (%s) ON CONFLICT DO NOTHING", (username,))
+            elif state == "active":
+                db.execute("DELETE FROM hybrid_member_disabled WHERE username=%s", (username,))
             if next_role != row[0] or next_state != "active":
                 db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
             self._record_management(db, actor, "user_updated", username)
@@ -171,6 +175,7 @@ class Memberships:
                 if count <= 1:
                     raise PermissionError("Last administrator must remain active")
             db.execute("DELETE FROM hybrid_member_session WHERE username=%s", (username,))
+            db.execute("DELETE FROM hybrid_member_disabled WHERE username=%s", (username,))
             db.execute("UPDATE hybrid_member SET approved_by=NULL WHERE approved_by=%s", (username,))
             db.execute("DELETE FROM hybrid_member WHERE username=%s", (username,))
             self._record_management(db, actor, "user_deleted", username)
@@ -210,7 +215,7 @@ class Memberships:
             digest = password_hash(password, row[0] if row else bytes(16))
             if row is None or not compare_digest(digest, row[1]):
                 raise PermissionError("Invalid credentials")
-            if row[2] != "active":
+            if row[2] != "active" or db.execute("SELECT 1 FROM hybrid_member_disabled WHERE username=%s", (user_key(username),)).fetchone():
                 raise PermissionError("Membership awaits administrator approval")
             token = secrets.token_urlsafe(32)
             key = sha256(token.encode("ascii")).digest()
@@ -254,7 +259,7 @@ class Memberships:
         key = sha256(token.encode("ascii")).digest()
         row = db.execute("""
             SELECT m.username, m.role FROM hybrid_member_session s JOIN hybrid_member m USING (username)
-            WHERE s.digest=%s AND s.expires_at>now() AND m.state='active'
+            WHERE s.digest=%s AND s.expires_at>now() AND m.state='active' AND NOT EXISTS (SELECT 1 FROM hybrid_member_disabled d WHERE d.username=m.username)
         """, (key,)).fetchone()
         if row is None:
             raise PermissionError("Administrator session required")
