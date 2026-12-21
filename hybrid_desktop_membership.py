@@ -265,6 +265,23 @@ def manage_pending(parent, client, session, publish=None):
                                icon="warning", parent=window):
             execute(lambda: client.delete_user(session, row[0]), "Kullanıcı silindi.")
 
+    def invitation():
+        def show(code):
+            dialog = tk.Toplevel(window)
+            dialog.title("Yeni Davet Kodu")
+            dialog.transient(window)
+            dialog.grab_set()
+            frm = ttk.Frame(dialog, padding=18)
+            frm.pack()
+            ttk.Label(frm, text="Tek kullanımlık davet kodu (7 gün geçerli):").pack(anchor="w")
+            field = ttk.Entry(frm, width=55)
+            field.insert(0, code)
+            field.configure(state="readonly")
+            field.pack(pady=8)
+            ttk.Label(frm, text="Kodu yalnızca davet edeceğiniz kişiye güvenli şekilde iletin.").pack()
+            ttk.Button(frm, text="Kapat", command=dialog.destroy).pack(pady=8)
+        run_request(window, controls, lambda: client.create_invitation(session), show)
+
     def history():
         def show(events):
             dialog = tk.Toplevel(window)
@@ -284,7 +301,7 @@ def manage_pending(parent, client, session, publish=None):
         ("Yenile", refresh), ("Onayla", approve), ("Aktif / Pasif", toggle),
         ("Yetki Değiştir", role), ("Şifre Sıfırla", reset),
         ("Şifremi Değiştir", change_own), ("Kullanıcı Sil", delete),
-        ("İşlem Geçmişi", history),
+        ("İşlem Geçmişi", history), ("Davet Kodu Oluştur", invitation),
     ]
     for i, (label, action) in enumerate(buttons):
         button = ttk.Button(actions, text=label, command=action)
