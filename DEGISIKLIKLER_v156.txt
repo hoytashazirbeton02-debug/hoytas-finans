@@ -4,3 +4,4 @@ HOYTAŞ v156 — 21.12.2026
 - Kurtarma sonrası eski oturumları geçersiz kılma ve soruyu yeniden belirleme.
 - PDF kaydında aynı içerikli dosyanın tekrarlanmasını engelleme; hedef dosyayı doğrulama.
 - Muhasebe kayıtları ve mevcut yerel veritabanı korunur.
+- Yayın paketi Windows otomatik testlerinden başarılı geçerse dağıtıma alınır.
