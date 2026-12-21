@@ -1,0 +1,6 @@
+HOYTAŞ v147
+
+- Puantaj ekranı açılışta ekranı kaplar.
+- Pazar günleri mor renkte gösterilir. Pazar çalışması durumu elle seçilir.
+- Her pazar çalışması kaydı, maaş gün bölenine göre bir günlük ücret olarak hesaplanır.
+- Pazar çalışması ve saatlik fazla mesai, dönem onayıyla tek maaş mesai hareketine aktarılır.

@@ -1,0 +1,3 @@
+HOYTAŞ v140
+- TL bakiyesi olmasa da fiyatı girilmemiş, tahsil edilmemiş beton satışları Cari Borç Takibi ve Açık Borç Listesi PDF çıktısında görünür.
+- Fiyat bekleyen beton miktarı cari bazında gösterilir ve TL borç toplamı kayıtlı tutarlardan hesaplanır.

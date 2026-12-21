@@ -1,0 +1,1 @@
+Puantajda tarih hücresine manuel mesai saati yazılır ve Enter ile kaydedilir. Saatlik mesai ücretini kullanıcı girer. Aylık özet girilen değerleri çarpar.

@@ -1,0 +1,4 @@
+HOYTAŞ v146
+Ana bilgisayarda, son 24 saat içinde merkezi giriş yapan yönetici aynı Windows hesabından çevrimdışı giriş yapabilir.
+Çevrimdışı işlemler yerel veritabanına yazılır. Bağlantı döndüğünde programı yeniden açıp merkezi giriş yapın.
+Üyelik yönetimi merkezi giriş gerektirir.

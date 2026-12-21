@@ -1,0 +1,20 @@
+name: HOYTAS offline continuity
+on:
+  push:
+    branches: [test-v146-offline-continuity]
+permissions:
+  contents: read
+jobs:
+  windows-offline:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify offline writes, replay and backup restore
+        shell: pwsh
+        run: |
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $env:HOYTAS_HYBRID_CAPTURE = '1'
+          python test_offline_continuity.py

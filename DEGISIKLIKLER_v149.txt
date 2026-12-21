@@ -1,0 +1,5 @@
+HOYTAŞ v149
+- Genel Bakış ekranına işlem kısayolları, günlük beton miktarı, vade ve fiyat takibi eklendi.
+- İşlem Geçmişi cari adı ve Türkçe işlem özetiyle sadeleştirildi. Bağlı beton ve cari kayıtları ayrıntıda gösteriliyor.
+- Cari kartına son hareket tarihi eklendi.
+- Cari Hesap Ekstresi, HOYTAŞ renkleriyle beş sütunlu düzene geçti. Toplamlar ve son bakiye özet bölümünde gösteriliyor.
