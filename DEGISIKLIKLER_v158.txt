@@ -1,0 +1,7 @@
+HOYTAŞ v158
+- Güncel Borç Dökümü: firmalar, şahıslar, sınıflandırılması gereken kayıtlar; ayrı avans sekmesi yok.
+- Beton cinsi ve birim fiyat bazında detay; pompa, nakliye, fiyatı girilmemiş m³, cari farkları.
+- Cari hareketlerden gerçek bakiye; ödeme/mahsup, tahsil edilmiş ve bekleyen çek ayrımı.
+- Excel ve PDF önizleme; logo ve A4 baskı; canlı eşitleme sonrasında rapor yenilemesi.
+- Mevcut veritabanı şeması ve muhasebe tutarları korunur.
+- Firma/şahıs düzeltmesi cari notlarında saklanır ve cari kaydı üzerinden eşitlenir.
