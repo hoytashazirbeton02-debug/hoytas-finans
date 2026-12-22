@@ -1,12 +1,13 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v157-supplier-ledger]
+    branches: [feature/v158-debt-report]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
       - 'test_advance_offset.py'
       - 'test_v157_supplier.py'
+      - 'test_v158_debt_report.py'
       - 'CANLI_GUNCELLEME.json'
       - 'DEGISIKLIKLER_v*.txt'
       - 'Baslat.vbs'
@@ -68,6 +69,9 @@ jobs:
           python test_v157_supplier.py --desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v158_debt_report.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v136_forms.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -82,7 +86,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v157-supplier-ledger'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v158-debt-report'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
