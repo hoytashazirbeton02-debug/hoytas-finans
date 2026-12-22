@@ -122,7 +122,7 @@ def verify_pending_debt():
             h.sync_beton_sale_cari_movement(db, sale)
     h.HoytasApp.refresh_borc_takip(app)
     shown = {row[0]: row for row in app.fill_tree.call_args.args[1]}
-    assert shown[pending][4:] == ("3,050.00", "Alacak kaydı yok")
+    assert shown[pending][4:] == ("3,050.00", "Ödeme / mahsup kaydı yok")
 
 
 def verify_receipts():
