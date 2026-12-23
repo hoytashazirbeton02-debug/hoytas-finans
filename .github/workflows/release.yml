@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -123,7 +123,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
