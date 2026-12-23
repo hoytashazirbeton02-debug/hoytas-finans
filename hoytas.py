@@ -7719,6 +7719,10 @@ class HoytasApp(tk.Tk):
                     wrapped.append(cell)
                 elif isinstance(cell, str):
                     safe = escape(cell).replace("\n", "<br/>")
+                    if (report_type.startswith("Güncel Borç Dökümü - ") and row_index > 0
+                            and (str(row[0]).startswith("GENEL TOPLAM ·") or str(row[0]).startswith("Kalan borç")
+                                 or (row[0] and not any(row[1:]) and not str(row[0]).startswith("Bu grupta")))):
+                        safe = "<font color=\"#111111\"><b>" + safe + "</b></font>"
                     style = row_style
                     if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
