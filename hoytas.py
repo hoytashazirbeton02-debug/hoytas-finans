@@ -7724,6 +7724,16 @@ class HoytasApp(tk.Tk):
                                  or (row[0] and not any(row[1:]) and not str(row[0]).startswith("Bu grupta")))):
                         safe = "<font color=\"#111111\"><b>" + safe + "</b></font>"
                     style = row_style
+                    if report_type.startswith("Güncel Borç Dökümü - ") and row_index > 0:
+                        debt_label = str(row[0])
+                        emphasized = (debt_label.startswith("GENEL TOPLAM ·") or
+                                      debt_label.startswith("Kalan borç") or
+                                      (debt_label and not any(row[1:]) and
+                                       not debt_label.startswith("Bu grupta")))
+                        if emphasized:
+                            style = ParagraphStyle("DebtEmphasis", parent=row_style,
+                                                   fontName="Helvetica-Bold", fontSize=9.5,
+                                                   leading=12, textColor=colors.HexColor("#111111"))
                     if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
                             or (report_type == "Açık Borç Listesi" and 1 <= column <= 3)):
@@ -7792,9 +7802,16 @@ class HoytasApp(tk.Tk):
         if report_type.startswith("Güncel Borç Dökümü - "):
             for idx, row in enumerate(rows[1:],1):
                 if row[0] in ("Kalan borç","GENEL TOPLAM KALAN BORÇ","Grup toplam kalan borç") or str(row[0]).startswith("GENEL TOPLAM ·"):
-                    table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DCEBDD"))]))
+                    table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#E1E9E5")),
+                                               ("TOPPADDING",(0,idx),(-1,idx),4),
+                                               ("BOTTOMPADDING",(0,idx),(-1,idx),4),
+                                               ("LINEABOVE",(0,idx),(-1,idx),0.7,colors.HexColor("#80968A"))]))
                 elif not any(row[1:]) and row[0] and not row[0].startswith("Bu grupta"):
-                    table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DCEBDD")),("SPAN",(0,idx),(-1,idx))]))
+                    table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#E1E9E5")),
+                                               ("SPAN",(0,idx),(-1,idx)),
+                                               ("TOPPADDING",(0,idx),(-1,idx),5),
+                                               ("BOTTOMPADDING",(0,idx),(-1,idx),5),
+                                               ("LINEABOVE",(0,idx),(-1,idx),0.8,colors.HexColor("#80968A"))]))
         story.append(table)
         if invoice_totals:
             totals_table = Table([[invoice_paragraph(label), invoice_paragraph(invoice_money(amount))]
