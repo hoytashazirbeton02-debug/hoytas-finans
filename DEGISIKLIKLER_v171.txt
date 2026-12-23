@@ -1,0 +1,4 @@
+HOYTAŞ Finans v171
+- Güncel borç PDF çıktısında kalın yazılarda Türkçe karakterlerin kare görünmesi düzeltildi.
+- Cari başlıkları ve kalan borçlar belirgin kalır.
+- Finansal kayıtlar ve hesaplamalar değiştirilmedi.
