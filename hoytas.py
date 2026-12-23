@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 159
+APP_VERSION = 160
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -60,7 +60,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -1671,6 +1671,9 @@ class HoytasApp(tk.Tk):
         if os.name == "nt":
             self.state("zoomed")
         # Sunucu tanımlıysa açılışta sessizce yeni sürüm kontrolü yap.
+        self._last_user_activity = time.monotonic()
+        for event in ("<KeyPress>", "<ButtonPress>", "<MouseWheel>"):
+            self.bind_all(event, self._record_update_activity, add="+")
         self.after(1800, self.check_for_updates_silent)
 
     def _adapt_action_rows(self, root):
@@ -2387,8 +2390,65 @@ class HoytasApp(tk.Tk):
             return repo
         return None
 
+    def _record_update_activity(self, _event=None):
+        self._last_user_activity = time.monotonic()
+
+    def _start_live_auto_update(self):
+        if getattr(self, "_auto_update_running", False) or getattr(self, "_update_restart_pending", False):
+            return
+        from hybrid_auto_update import fetch_live_update
+        self._auto_update_running = True
+        results = queue.Queue()
+        def worker():
+            try:
+                result = fetch_live_update(live_update_manifest_request(), USER_DATA_DIR, APP_VERSION)
+                results.put((result, None))
+            except Exception as error:
+                results.put((None, error))
+        def finish():
+            self._auto_update_running = False
+            self._auto_update_installing = False
+            if not getattr(self, "_update_restart_pending", False):
+                self.after(15*60*1000, self.check_for_updates_silent)
+        def apply_when_idle(version, path):
+            if getattr(self, "_update_restart_pending", False):
+                path.unlink(missing_ok=True)
+                finish()
+                return
+            if self.grab_current() is not None or time.monotonic()-self._last_user_activity < 120:
+                self._auto_update_installing = False
+                self.after(5000, apply_when_idle, version, path)
+                return
+            # Pause the next sync launch and wait for the current transaction to finish.
+            self._auto_update_installing = True
+            if getattr(self, "_sync_worker_busy", False):
+                self.after(1000, apply_when_idle, version, path)
+                return
+            try:
+                self.install_update_package(package=str(path), source="auto")
+            finally:
+                path.unlink(missing_ok=True)
+                finish()
+        def poll():
+            try:
+                result, error = results.get_nowait()
+            except queue.Empty:
+                self.after(250, poll)
+                return
+            if error is not None:
+                self._log_update_error(error)
+            if result is None:
+                finish()
+            else:
+                apply_when_idle(*result)
+        threading.Thread(target=worker, name="HOYTAS-AutoUpdate", daemon=True).start()
+        self.after(250, poll)
+
     def check_for_updates_silent(self):
-        """Only fetch version metadata in a worker; never invoke Tk or install there."""
+        """Check automatically in the live profile; leave legacy installations unchanged."""
+        if ISOLATED_PROFILE_DIR and getattr(self, "membership_client", None) is not None:
+            self._start_live_auto_update()
+            return
         results = queue.Queue()
         def worker():
             try:
@@ -2778,7 +2838,10 @@ class HoytasApp(tk.Tk):
 
             self._activate_installed_version(destination, version)
         except Exception as exc:
-            messagebox.showerror("Güncelleme yapılamadı", str(exc), parent=self)
+            if source == "auto":
+                self._log_update_error(exc)
+            else:
+                messagebox.showerror("Güncelleme yapılamadı", str(exc), parent=self)
 
     def _build_dashboard(self):
         ttk.Label(self.dashboard, text="Genel Bakış", font=("Segoe UI", 19, "bold")).pack(anchor="w")

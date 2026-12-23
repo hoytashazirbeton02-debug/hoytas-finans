@@ -1,0 +1,4 @@
+HOYTAS v160
+- Eski eşitleme geçmişinin güvenli onarımı: sunucudaki son durum ve yerel bekleyen işlem zinciri birebir uyuşuyorsa eski paketler alınmış olarak işaretlenir. Gerçek uyuşmazlıkta hiçbir işletme kaydı değiştirilmez, bekleyen hareketler silinmez.
+- Canlı istemcide açılışta ve 15 dakikada bir otomatik güncelleme kontrolü; arka planda SHA-256 doğrulamalı indirme, iki dakika boşta kalınca ve formlar kapalıyken yedekli kurulum ve yeniden açılış.
+- Yeni bilgisayarlar için HOYTAS_Kurulum.cmd. Python 3.12 gerekir; kurucu canlı manifestten doğrulanmış en güncel sürümü yükler.

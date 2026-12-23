@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v159-payment-icon]
+    branches: [feature/v160-sync-auto-install]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -9,6 +9,12 @@ on:
       - 'test_v157_supplier.py'
       - 'test_v158_debt_report.py'
       - 'test_v159_payment.py'
+      - 'test_v160_recovery.py'
+      - 'hybrid_exchange.py'
+      - 'hybrid_replay_recovery.py'
+      - 'hybrid_auto_update.py'
+      - 'HOYTAS_Kurulum.cmd'
+      - 'HOYTAS_Kurulum.py'
       - 'hybrid_branding.py'
       - 'hybrid_runtime.py'
       - 'CANLI_GUNCELLEME.json'
@@ -78,6 +84,12 @@ jobs:
           python test_v159_payment.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v160_recovery.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v139_update.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v136_forms.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -92,7 +104,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v159-payment-icon'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v160-sync-auto-install'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

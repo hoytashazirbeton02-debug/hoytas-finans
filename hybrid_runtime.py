@@ -107,6 +107,7 @@ def start_background_sync(app, connect, data_directory):
             app.after(250, poll)
             return
 
+        app._sync_worker_busy = False
         if restored or (result is not None and result[0]):
             app.refresh_all()
         if error is not None:
@@ -133,10 +134,14 @@ def start_background_sync(app, connect, data_directory):
 
         received, sent = result
         last_sync = datetime.now().strftime("%H:%M:%S")
-        show_status("Eşitleme sürüyor" if received == 5 or sent == 5 else "Bağlı")
-        app.after(250 if received == 5 or sent == 5 else 5000, launch)
+        show_status("Eşitleme sürüyor" if received >= 5 or sent >= 5 else "Bağlı")
+        app.after(250 if received >= 5 or sent >= 5 else 5000, launch)
 
     def launch():
+        if getattr(app, "_auto_update_installing", False) or getattr(app, "_update_restart_pending", False):
+            app.after(1000, launch)
+            return
+        app._sync_worker_busy = True
         Thread(target=run, name="HOYTAS-Sync", daemon=True).start()
         app.after(250, poll)
 

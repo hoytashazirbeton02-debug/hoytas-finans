@@ -1,6 +1,7 @@
 """Exchange committed desktop batches with an authenticated relay adapter."""
 from hybrid_audit_bridge import pending_batches
-from hybrid_inbound import apply_batch
+from hybrid_inbound import apply_batch, ReplicaConflict
+from hybrid_replay_recovery import recover_replayed_prefix
 
 
 def exchange_once(connect, relay, limit=20):
@@ -32,7 +33,14 @@ def exchange_once(connect, relay, limit=20):
                                    (batch_id,)).fetchone()
         if own_batch is None:
             actor = metadata[0] if metadata else None
-            apply_batch(connect, batch_id, events, actor=actor or "Uzak kullanıcı (bilinmiyor)")
+            try:
+                apply_batch(connect, batch_id, events, actor=actor or "Uzak kullanıcı (bilinmiyor)")
+            except ReplicaConflict:
+                recovered = recover_replayed_prefix(connect, relay, cursor)
+                if recovered:
+                    # Re-enter the exchange from the proven cursor on the next tick.
+                    return received + recovered, 0
+                raise
         with connect() as db:
             if own_batch is not None:
                 db.execute("INSERT OR IGNORE INTO hybrid_sent_batch VALUES (?)", (batch_id,))
