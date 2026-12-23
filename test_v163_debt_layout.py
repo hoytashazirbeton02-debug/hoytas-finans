@@ -12,7 +12,8 @@ def groups(*records):
 
 class DebtLayout(unittest.TestCase):
     def test_fresh_receipt_and_price(self):
-        assert h.ISOLATED_PROFILE_DIR
+        if not h.ISOLATED_PROFILE_DIR:
+            self.skipTest("Requires disposable HOYTAS_PROFILE_DIR; run separately in release tests")
         with h.connect() as db:
             cid=db.execute("INSERT INTO cari(tur,unvan,created_at) VALUES('Müşteri','Canlı Test İnşaat','2026-12-01')").lastrowid
             sid=db.execute("""INSERT INTO beton_satis(tarih,cari_id,beton_cinsi,miktar_m3,birim_fiyat,toplam,odeme_durumu)
