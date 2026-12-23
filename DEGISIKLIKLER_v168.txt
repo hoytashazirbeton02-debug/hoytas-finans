@@ -1,0 +1,4 @@
+HOYTAŞ v168
+- Güncel borç dökümünde PDF artık seçili cari grubuna göre hazırlanır: Firmalar, Şahıslar, Tüm Cariler veya Sınıflandırılacak.
+- Firma ve şahıs PDF çıktıları birbirine karışmaz; toplam cari sayısı ve borç yalnızca seçili grubun kayıtlarından hesaplanır.
+- v167 kompakt Excel tarzı satır düzeni korunur; veri ve senkronizasyon altyapısı değiştirilmedi.
