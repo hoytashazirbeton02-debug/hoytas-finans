@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from openpyxl import load_workbook
 import hoytas as h
-from hybrid_debt_report_layout import build_debt_workbook, debt_display_block, NAVY
+from hybrid_debt_report_layout import build_debt_workbook, debt_display_block, HEADER, DARK_TEXT
 
 def groups(*records):
     return {"Firmalar":list(records),"Şahıslar":[],"Sınıflandırılacak":[]}
@@ -68,7 +68,12 @@ class DebtLayout(unittest.TestCase):
             return i,name,40000,Decimal(n),rows
         recordlist=[rec(i) for i in range(1,22)]
         sheet=build_debt_workbook(groups(*recordlist),"missing")["Firmalar"]
-        names=[r for r in range(1,sheet.max_row+1) if sheet.cell(r,1).fill.fgColor.rgb[-6:]==NAVY]
+        names=[r for r in range(1,sheet.max_row+1) if str(sheet.cell(r,1).value or "").startswith("Firma ")]
+        for r in names:
+            cell=sheet.cell(r,1)
+            self.assertEqual(cell.fill.fgColor.rgb[-6:], HEADER)
+            self.assertEqual(cell.font.color.rgb[-6:], DARK_TEXT)
+            self.assertTrue(cell.font.bold)
         self.assertEqual(len(names),len(recordlist))
         for r in names:
             self.assertEqual(sheet.cell(r+1,1).value,"Beton cinsi / İşlem")
