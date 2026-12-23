@@ -7309,7 +7309,7 @@ class HoytasApp(tk.Tk):
                                             ("LINEABOVE", (0,0),(-1,0), 0.6, green)]))
             doc.build([identity, Spacer(1,8), details, Spacer(1,24), signatures])
             return
-        doc=SimpleDocTemplate(path,pagesize=landscape(A4) if report_type not in ("Cari Hesap Ekstresi","Fatura Taslağı PDF") and not report_type.startswith("Güncel Borç Dökümü - ") else A4,
+        doc=SimpleDocTemplate(path,pagesize=landscape(A4) if report_type not in ("Cari Hesap Ekstresi","Fatura Taslağı PDF") else A4,
             rightMargin=28,leftMargin=28,topMargin=30,bottomMargin=30,
             title=f"HOYTAŞ - {report_type}", author="HOYTAŞ Hazır Beton", subject="Finans ve İşletme Yönetimi Raporu", pageCompression=1)
         styles=getSampleStyleSheet()
@@ -7725,6 +7725,7 @@ class HoytasApp(tk.Tk):
         col_widths = [page_width * ratio / ratio_sum for ratio in width_ratios]
         # Başlık satırı yalnızca ilk sayfada görünür; her sayfada tarih/tür satırı
         # tekrar etmez ve tablo sütunları sayfa genişliğinin dışına taşmaz.
+        compact_debt_pdf = report_type.startswith("Güncel Borç Dökümü - ")
         table=Table(wrapped_rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT", splitByRow=1)
         header_bg=colors.HexColor("#174D30")
         header_fg=colors.white
@@ -7741,6 +7742,16 @@ class HoytasApp(tk.Tk):
                     ("LINEABOVE", (0,-1), (-1,-1), 1, colors.HexColor("#174D30")),
                     ("TOPPADDING", (0,-1), (-1,-1), 7),("BOTTOMPADDING", (0,-1), (-1,-1), 7),
                 ]))
+        if compact_debt_pdf:
+            # Keep the complete list; reduce excessive whitespace in the PDF path.
+            table.setStyle(TableStyle([
+                ("FONTSIZE", (0,0), (-1,-1), 7),
+                ("LEADING", (0,0), (-1,-1), 8),
+                ("LEFTPADDING", (0,0), (-1,-1), 3),
+                ("RIGHTPADDING", (0,0), (-1,-1), 3),
+                ("TOPPADDING", (0,0), (-1,-1), 2),
+                ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+            ]))
         if report_type.startswith("Güncel Borç Dökümü - "):
             for idx, row in enumerate(rows[1:],1):
                 if row[0] in ("Kalan borç","GENEL TOPLAM KALAN BORÇ","Grup toplam kalan borç") or str(row[0]).startswith("GENEL TOPLAM ·"):
