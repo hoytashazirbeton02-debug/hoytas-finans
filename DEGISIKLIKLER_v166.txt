@@ -1,0 +1,5 @@
+HOYTAŞ v166
+- Güncel borç dökümü PDF çıktısı A4 yatay sayfa düzenine alındı.
+- PDF tablo hücre boşlukları azaltıldı; daha az sayfada okunaklı rapor hedeflendi.
+- Firma ve şahıs kayıtları, tutarlar ve mevcut cari veriler korunur.
+- İki bilgisayar arasındaki senkronizasyon altyapısında değişiklik yapılmadı.
