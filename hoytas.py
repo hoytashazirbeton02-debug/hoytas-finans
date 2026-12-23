@@ -7743,7 +7743,9 @@ class HoytasApp(tk.Tk):
                                        not debt_label.startswith("Bu grupta")))
                         if emphasized:
                             style = ParagraphStyle("DebtEmphasis", parent=row_style,
-                                                   fontName=("HoytasTurkish-Bold" if font_name == "HoytasTurkish" and\n                                                             "HoytasTurkish-Bold" in pdfmetrics.getRegisteredFontNames()\n                                                             else font_name), fontSize=9.5,
+                                                   fontName=("HoytasTurkish-Bold" if font_name == "HoytasTurkish" and
+                                                             "HoytasTurkish-Bold" in pdfmetrics.getRegisteredFontNames()
+                                                             else font_name), fontSize=9.5,
                                                    leading=12, textColor=colors.HexColor("#111111"))
                     if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
