@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 NAVY = "17354A"
+DARK_TEXT = "111111"
 HEADER = "EAF0F3"
 GREEN = "E3F1E7"
 AMBER = "FFF1DA"
@@ -70,7 +71,7 @@ def build_debt_workbook(groups, logo_path):
     heights = {"customer": 19, "header": 15, "normal": 15, "subtotal": 15,
                "balance": 15, "warning": 15, "note": 15, "gap": 6,
                "title": 27, "subtitle": 15, "summary": 15, "summary2": 15}
-    fills = {"customer": NAVY, "header": HEADER, "subtotal": HEADER, "balance": GREEN,
+    fills = {"customer": HEADER, "header": HEADER, "subtotal": HEADER, "balance": GREEN,
              "warning": AMBER, "summary": GREEN, "summary2": PALE}
     wb = Workbook()
     wb.remove(wb.active)
@@ -103,7 +104,7 @@ def build_debt_workbook(groups, logo_path):
             for cell in sheet[r]:
                 if cell.data_type == "f":
                     cell.data_type = "s"
-                color = WHITE if style == "customer" else ("174D30" if style in ("balance","summary") else
+                color = DARK_TEXT if style in ("customer","balance","summary") else (
                             "925C10" if style == "warning" else NAVY)
                 cell.font = Font(name="Calibri", size=16 if style == "title" else 10,
                                  color=color, bold=style in ("customer","header","title","subtotal","balance","summary","summary2"))
