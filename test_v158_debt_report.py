@@ -47,8 +47,8 @@ def verify():
         data=h.detailed_debt_report(db)
         assert db.execute("SELECT * FROM hareket ORDER BY id").fetchall()==before
         assert [r[0] for r in data["Firmalar"]]==[firm,pending]
-        assert [r[0] for r in data["Şahıslar"]]==[person]
-        assert [r[0] for r in data["Sınıflandırılacak"]]==[unknown]
+        assert [r[0] for r in data["Şahıslar"]]==[person,unknown]
+        assert not data["Sınıflandırılacak"]
         r=data["Firmalar"][0]
         assert r[2]==3808000 and r[3]==15.5,r
         assert ("C30",12.0,3000.0,36000.0) in r[4]
