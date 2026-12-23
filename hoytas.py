@@ -7303,10 +7303,21 @@ class HoytasApp(tk.Tk):
             if os.path.isfile(fp):
                 try:
                     pdfmetrics.registerFont(TTFont("HoytasTurkish",fp))
-                    bold_fp=os.path.join(APP_DIR,"fonts","DejaVuSans-Bold.ttf") if "DejaVuSans.ttf" in fp else None
-                    if bold_fp and os.path.isfile(bold_fp):
+                    # Use a Unicode bold font; Helvetica-Bold loses Turkish glyphs.
+                    bold_candidates = ([os.path.join(APP_DIR,"fonts","DejaVuSans-Bold.ttf"),
+                                        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+                                       if "DejaVuSans.ttf" in fp else
+                                       [os.path.join(os.path.dirname(fp),name) for name in
+                                        ("arialbd.ttf","Arialbd.ttf","calibrib.ttf",
+                                         "tahomabd.ttf","segoeuib.ttf")])
+                    bold_fp=next((candidate for candidate in bold_candidates
+                                  if os.path.isfile(candidate)),None)
+                    if bold_fp:
                         pdfmetrics.registerFont(TTFont("HoytasTurkish-Bold",bold_fp))
-                        pdfmetrics.registerFontFamily("HoytasTurkish",normal="HoytasTurkish",bold="HoytasTurkish-Bold",italic="HoytasTurkish",boldItalic="HoytasTurkish-Bold")
+                    pdfmetrics.registerFontFamily("HoytasTurkish",normal="HoytasTurkish",
+                        bold="HoytasTurkish-Bold" if bold_fp else "HoytasTurkish",
+                        italic="HoytasTurkish",
+                        boldItalic="HoytasTurkish-Bold" if bold_fp else "HoytasTurkish")
                     font_name="HoytasTurkish"
                     break
                 except Exception:
@@ -7732,7 +7743,7 @@ class HoytasApp(tk.Tk):
                                        not debt_label.startswith("Bu grupta")))
                         if emphasized:
                             style = ParagraphStyle("DebtEmphasis", parent=row_style,
-                                                   fontName="Helvetica-Bold", fontSize=9.5,
+                                                   fontName=("HoytasTurkish-Bold" if font_name == "HoytasTurkish" and\n                                                             "HoytasTurkish-Bold" in pdfmetrics.getRegisteredFontNames()\n                                                             else font_name), fontSize=9.5,
                                                    leading=12, textColor=colors.HexColor("#111111"))
                     if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
