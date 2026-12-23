@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 168
+APP_VERSION = 169
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1093,6 +1093,19 @@ DEBT_CLASS_PATTERN = r"(?m)^\[Borç raporu: (Firma|Şahıs)\]\s*$"
 
 def debt_customer_group(name, tax_id="", notes=""):
     """Prefer a user's explicit classification, then tax ID and recognizable trade names."""
+    # Explicit user-approved company names take precedence over heuristic rules.
+    import unicodedata
+    normalized_name = "".join(
+        ch for ch in unicodedata.normalize("NFKD", str(name or "").casefold().replace("ı", "i"))
+        if not unicodedata.combining(ch)
+    )
+    normalized_name = re.sub(r"[^a-z0-9]+", " ", normalized_name).strip()
+    company_names = (
+        "golbasi prefabrik", "hoytas", "karar otelcilik",
+        "or cim", "yil sun", "hikmet yildirim",
+    )
+    if any(company in normalized_name for company in company_names):
+        return "Firmalar"
     marker = re.search(DEBT_CLASS_PATTERN, notes or "")
     if marker:
         return "Firmalar" if marker.group(1) == "Firma" else "Şahıslar"
@@ -1111,7 +1124,8 @@ def debt_customer_group(name, tax_id="", notes=""):
     first_names = {"ahmet","mehmet","ali","veli","mustafa","ibrahim","hasan","huseyin","halil","omer","osman","murat","kaan","eren","yusuf","emre","fatih","ismail","mahmut","ramazan","abdullah","habib","hakan","serkan","burak","huseyin","recep","salih","suleyman","bekir","kemal","metin","ayse","fatma","emine","zeynep","hatice","merve","erkan","adem","enes","oguz","yasin","yilmaz","yakup","ismail","ismail","tuncay","orhan","sinan","ferhat","sezai","kadir","saban","seyit","selim","mehmetcan","yunus"}
     if len(words) >= 2 and words[0] in first_names:
         return "Şahıslar"
-    return "Sınıflandırılacak"
+    # User confirmed that remaining unclassified debtors are individuals.
+    return "Şahıslar"
 
 def customer_payment_details(db, cid):
     """Separate payment methods from ledger offsets."""
