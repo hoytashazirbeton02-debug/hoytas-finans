@@ -1,0 +1,4 @@
+HOYTAŞ v169
+- Kullanıcının belirttiği Gölbaşı Prefabrik, HOYTAŞ, Karar Otelcilik, Or_Çim, Yıl_Sun ve Hikmet Yıldırım carileri firmalara ayrıldı.
+- Diğer otomatik sınıflandırılamayan borçlu cariler şahıslara alındı.
+- Önceden manuel sınıflandırılmış diğer cariler korunur. Cari tutarları ve veritabanı değişmez.
