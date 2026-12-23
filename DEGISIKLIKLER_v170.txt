@@ -1,0 +1,4 @@
+HOYTAŞ Finans v170
+- Güncel borç PDF dökümünde cari adları daha kalın ve belirgin siyah.
+- Kalan borç ve genel toplam satırlarında daha güçlü yazı ve ayırıcı çizgiler.
+- Cari kayıtları, hesaplamalar ve veritabanı değiştirilmedi.
