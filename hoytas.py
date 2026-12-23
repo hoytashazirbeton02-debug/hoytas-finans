@@ -4217,9 +4217,11 @@ class HoytasApp(tk.Tk):
             records=[record for record in records if term in normalize_search_text(record[1])]
         def display(row):
             label,qty,price,amount=row
-            return (label, "" if qty is None else format_m3(qty).translate(str.maketrans(",.",".,")),
-                    invoice_money(price) if isinstance(price,(int,float)) else price or "",
-                    "" if amount is None else invoice_money(amount))
+            numeric=(int,float,Decimal)
+            return (label,
+                    format_m3(qty).translate(str.maketrans(",.",".,")) if isinstance(qty,numeric) else qty or "",
+                    invoice_money(price) if isinstance(price,numeric) else price or "",
+                    invoice_money(amount) if isinstance(amount,numeric) else amount or "")
         # Preserve the entire customer block when searching, not just the title row.
         first=debt_report_rows(records)[0]
         rows=[("total",*display(first))]
