@@ -4326,7 +4326,8 @@ class HoytasApp(tk.Tk):
         try:
             from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
             groups = self._debt_report_snapshot()
-            selected_group = self.debt_report_group.get()
+            selected_group = (self.debt_report_group.get() if hasattr(self, 'debt_report_group')
+                              else DEBT_REPORT_ALL)
             if selected_group not in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
                 raise ValueError('Geçersiz cari grubu seçimi.')
             selected_groups = (DEBT_REPORT_GROUPS if selected_group == DEBT_REPORT_ALL
