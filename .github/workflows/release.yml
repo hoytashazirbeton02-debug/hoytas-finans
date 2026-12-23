@@ -14,6 +14,7 @@ on:
       - 'test_v162_daily_update.py'
       - 'test_v163_debt_layout.py'
       - 'hybrid_debt_report_layout.py'
+      - 'test_v170_debt_emphasis.py'
       - 'hybrid_windows_icon.py'
       - 'hybrid_shortcut_setup.py'
       - 'HOYTAS_Dogrudan_Kisayol.vbs'
@@ -90,6 +91,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v163_debt_layout.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python test_v170_debt_emphasis.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v159_payment.py
