@@ -1,0 +1,5 @@
+HOYTAŞ v167
+- Güncel borç PDF dökümü Excel'deki kompakt cari bloklarıyla aynı düzene getirildi.
+- Her cari için tekrar eden sütun başlıkları, gereksiz not ve boşluk satırları kaldırıldı.
+- Firmalar ve şahıslar ayrı başlıklarla; cari detayları ve kalan borçlar korunur.
+- Yazdırma tablosunun dikey boşlukları azaltıldı; mevcut cari kayıtları ve senkronizasyon kodu değiştirilmedi.
