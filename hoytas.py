@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 167
+APP_VERSION = 168
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -4326,12 +4326,17 @@ class HoytasApp(tk.Tk):
         try:
             from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
             groups = self._debt_report_snapshot()
-            records = debt_report_records(groups)
+            selected_group = self.debt_report_group.get()
+            if selected_group not in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
+                raise ValueError('Geçersiz cari grubu seçimi.')
+            selected_groups = (DEBT_REPORT_GROUPS if selected_group == DEBT_REPORT_ALL
+                               else (selected_group,))
+            records = [r for group in selected_groups for r in groups[group]]
             rows = [("Cari / Beton cinsi / İşlem", "m³", "Birim fiyat (TL)", "Tutar (TL)")]
             rows.append((f"GENEL TOPLAM · {len(records)} cari",
                          format_m3(report_pending_quantity(records)).translate(str.maketrans(",.", ".,")),
                          "Fiyat bekleyen m³", invoice_money(sum(r[2] for r in records) / 100)))
-            for group in DEBT_REPORT_GROUPS:
+            for group in selected_groups:
                 block = groups[group]
                 if not block:
                     continue
@@ -4351,7 +4356,7 @@ class HoytasApp(tk.Tk):
                             "" if amount is None else
                             invoice_money(amount) if isinstance(amount, (int, float, Decimal)) else str(amount),
                         ))
-            self._preview_then_save_pdf("Güncel Borç Dökümü - Tüm Cariler",
+            self._preview_then_save_pdf(f"Güncel Borç Dökümü - {selected_group}",
                                         rows=rows, print_dialog=print_dialog)
         except Exception as exc:
             messagebox.showerror("Borç dökümü PDF", str(exc), parent=self)
