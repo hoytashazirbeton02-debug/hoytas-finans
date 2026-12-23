@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 166
+APP_VERSION = 167
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -4322,26 +4322,39 @@ class HoytasApp(tk.Tk):
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
     def _export_detailed_debt_pdf(self, *, print_dialog=False):
+        """Print the same compact customer blocks as the Excel debt report."""
         try:
-            groups=self._debt_report_snapshot()
-            records=debt_report_records(groups)
-            rows=[("Cari / Beton cinsi / İşlem","m³","Birim fiyat (TL)","Tutar (TL)")]
-            from hybrid_debt_report_layout import report_pending_quantity
+            from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
+            groups = self._debt_report_snapshot()
+            records = debt_report_records(groups)
+            rows = [("Cari / Beton cinsi / İşlem", "m³", "Birim fiyat (TL)", "Tutar (TL)")]
             rows.append((f"GENEL TOPLAM · {len(records)} cari",
-                         format_m3(report_pending_quantity(records)).translate(str.maketrans(",.",".,")),
-                         "Fiyat bekleyen m³",invoice_money(sum(r[2] for r in records)/100)))
+                         format_m3(report_pending_quantity(records)).translate(str.maketrans(",.", ".,")),
+                         "Fiyat bekleyen m³", invoice_money(sum(r[2] for r in records) / 100)))
             for group in DEBT_REPORT_GROUPS:
-                block=groups[group]
-                rows.append((f"{group} · {len(block)} cari","","",""))
-                for label,qty,price,amount in debt_report_rows(block):
-                    if label == "GENEL TOPLAM KALAN BORÇ":
-                        label = "Grup toplam kalan borç"
-                    rows.append((label,"" if qty is None else format_m3(qty).translate(str.maketrans(",.",".,")),
-                        invoice_money(price) if isinstance(price,(int,float,Decimal)) else price or "",
-                        "" if amount is None else invoice_money(amount)))
-            self._preview_then_save_pdf("Güncel Borç Dökümü - Tüm Cariler",rows=rows,print_dialog=print_dialog)
+                block = groups[group]
+                if not block:
+                    continue
+                rows.append((f"{group} · {len(block)} cari", "", "", ""))
+                for record in block:
+                    for style, row in debt_display_block(record):
+                        # Excel print layout omits note and gap rows.  A single
+                        # report-wide column header also replaces the repeated
+                        # four-column header for every customer.
+                        if style in ("note", "header"):
+                            continue
+                        label, qty, price, amount = row
+                        rows.append((
+                            label,
+                            "" if qty is None else format_m3(qty).translate(str.maketrans(",.", ".,")),
+                            invoice_money(price) if isinstance(price, (int, float, Decimal)) else price or "",
+                            "" if amount is None else
+                            invoice_money(amount) if isinstance(amount, (int, float, Decimal)) else str(amount),
+                        ))
+            self._preview_then_save_pdf("Güncel Borç Dökümü - Tüm Cariler",
+                                        rows=rows, print_dialog=print_dialog)
         except Exception as exc:
-            messagebox.showerror("Borç dökümü PDF",str(exc),parent=self)
+            messagebox.showerror("Borç dökümü PDF", str(exc), parent=self)
 
     def _build_borc_takip(self):
         """Borçlu carileri tek listede göster; tutarlar hareketlerden hesaplanır."""
@@ -7749,8 +7762,8 @@ class HoytasApp(tk.Tk):
                 ("LEADING", (0,0), (-1,-1), 8),
                 ("LEFTPADDING", (0,0), (-1,-1), 3),
                 ("RIGHTPADDING", (0,0), (-1,-1), 3),
-                ("TOPPADDING", (0,0), (-1,-1), 2),
-                ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+                ("TOPPADDING", (0,0), (-1,-1), 1),
+                ("BOTTOMPADDING", (0,0), (-1,-1), 1),
             ]))
         if report_type.startswith("Güncel Borç Dökümü - "):
             for idx, row in enumerate(rows[1:],1):
