@@ -39,9 +39,9 @@ def verify():
             ("2026-12-10", plain, "Borç", "Satış", 137250),
         ))
     statement = read(general, plain)
-    assert all(value in statement for value in (
-        "Cari No", "Döküm Dönemi", "50.000,00 (A)", "58.000,00 (B)",
-        "195.250,00 (B)", "245.250,00 TL", "195.250,00 TL (Borç)",
+    assert all(value in " ".join(statement.split()) for value in (
+        "Cari No", "Döküm Dönemi", "50.000,00 (Fazla Ödeme)", "58.000,00 (Borçlu)",
+        "195.250,00 (Borçlu)", "245.250,00 TL", "195.250,00 TL (Borçlu)",
     )), statement
     billed_pdf = read(billed, customer)
     assert all(value in billed_pdf for value in ("DÖNEM-1", "DÖNEM-2", "10.000,00", "2.000,00"))

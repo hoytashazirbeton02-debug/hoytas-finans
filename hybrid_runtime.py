@@ -1,6 +1,7 @@
 """Start the optional desktop sync worker after an authenticated local login."""
 from datetime import datetime
 import os
+import re
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -111,7 +112,9 @@ def start_background_sync(app, connect, data_directory):
         if error is not None:
             try:
                 with (Path(data_directory) / "senkronizasyon.log").open("a", encoding="utf-8") as handle:
-                    handle.write(f"{datetime.now().isoformat(timespec='seconds')} {type(error).__name__}\n")
+                    detail = re.fullmatch(r"Local record differs: ([a-z_]+)/(\d+)", str(error)) if isinstance(error, ReplicaConflict) else None
+                    safe_detail = f" {detail[1]}/{detail[2]}" if detail else ""
+                    handle.write(f"{datetime.now().isoformat(timespec='seconds')} {type(error).__name__}{safe_detail}\n")
             except OSError:
                 pass
             if isinstance(error, HTTPError) and error.code == 401 and getattr(app, "membership_session", None):
@@ -121,7 +124,8 @@ def start_background_sync(app, connect, data_directory):
                 show_status("Eşitleme yetki onayı bekliyor")
                 return
             if isinstance(error, ReplicaConflict):
-                show_status("Eşitleme çakışması")
+                show_status("Eşitleme çakışması — kayıtlar korundu, inceleme gerekli")
+                app.after(60000, launch)
                 return
             show_status("Sunucu bağlantısı bekleniyor")
             app.after(30000, launch)

@@ -1,0 +1,7 @@
+HOYTAŞ v159
+- Cari kartı: kalan borç ve fazla ödeme bakiyesi ayrı; ödeme/mahsup ile tahsilat ayrımı korunur.
+- Nakit, banka, diğer tahsilat ve çek durumları ayrı gösterilir; doğrulanabilen çek bağlantılarında numara, banka, vade ve durum.
+- PDF ve Excel'de açıklayıcı bakiye ve ödeme detayları.
+- Windows görev çubuğu için sabit uygulama kimliği, ICO ve logo bağlantısı.
+- Eşitleme çakışmasında kayıtlar korunur; günlükte tablo/kayıt kimliği, kontrollü tekrar deneme. Gerçek farklılıklar otomatik olarak ezilmez.
+- Veritabanı şeması değişmez.

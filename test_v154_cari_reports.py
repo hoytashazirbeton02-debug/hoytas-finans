@@ -42,7 +42,7 @@ def verify():
     sh=wb["Cari Hareketleri"]
     assert sh.cell(sh.max_row,8).value==80075
     assert sh["H2"].value==-10000
-    assert "(A)" in sh["H2"].number_format
+    assert "(Fazla Ödeme)" in sh["H2"].number_format
     assert "Merkez Şantiyesi" in sh["D3"].value and "Mikser nakliye" in sh["D3"].value
     assert sh.cell(sh.max_row-1,4).data_type=="s"
     assert sh.auto_filter.ref==f"A1:H{sh.max_row-1}"
@@ -50,8 +50,8 @@ def verify():
     with h.connect() as db:
         assert db.execute("SELECT toplam_borc,toplam_alacak,bakiye FROM cari_bakiye WHERE cari_id=?",(customer,)).fetchone()==before
         assert db.execute("SELECT * FROM hareket WHERE cari_id=? ORDER BY id",(customer,)).fetchall()==movements_before
-    assert h.cari_balance_label(Decimal("-1200.50"),short=True)=="1.200,50 (A)"
-    assert h.cari_balance_label(Decimal("0"))=="0,00 (Kapalı)"
+    assert h.cari_balance_label(Decimal("-1200.50"),short=True)=="1.200,50 (Fazla Ödeme)"
+    assert h.cari_balance_label(Decimal("0"))=="0,00 (Hesap Kapalı)"
 
 if __name__=="__main__":
     verify()

@@ -26,7 +26,7 @@ import queue
 import time
 from xml.sax.saxutils import escape
 
-from hybrid_branding import set_brand_logo
+from hybrid_branding import set_brand_logo, set_app_window_icon, set_app_identity
 from invoice_matching import (GIB_TEBLIG, WITHHOLDING_LABELS, cents, concrete_invoice_lines, invoice_quote,
                               post_invoice, record_is_posted, selected_sales, stored_details,
                               customer_invoice_totals, sales_in_period, uninvoiced_sales,
@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 158
+APP_VERSION = 159
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1112,17 +1112,48 @@ def debt_customer_group(name, tax_id="", notes=""):
         return "Şahıslar"
     return "Sınıflandırılacak"
 
-def customer_payment_breakdown(db, cid):
-    """Only explicit cash/bank collections and collected received cheques count as collected."""
-    cash = sum(cents(amount) for (amount,) in db.execute("""SELECT tutar FROM hareket
-        WHERE cari_id=? AND tur='Alacak' AND kategori NOT IN ('Fatura Farkı','Fatura','Tedarikçi Ödemesi')
-        AND (kategori='Tahsilat' OR kategori='Satış')
-        AND (odeme_yontemi IN ('Nakit','Banka Havalesi / EFT','Banka','Havale','EFT','Kredi Kartı'))""", (cid,)))
-    cheque = {"Tahsil Edildi":0, "Bekliyor":0, "Portföyde":0, "Tahsilde":0, "Ciro Edildi":0}
+def customer_payment_details(db, cid):
+    """Separate payment methods from ledger offsets."""
+    result = dict(nakit=0, banka=0, diger=0, cek_tahsil=0, cek_bekleyen=0, cek_ciro=0, cek_diger=0)
+    for method, amount in db.execute("""SELECT odeme_yontemi,tutar FROM hareket
+        WHERE cari_id=? AND tur='Alacak' AND kategori IN ('Tahsilat','Satış')
+        AND odeme_yontemi IN ('Nakit','Banka Havalesi / EFT','Banka','Havale','EFT','Kredi Kartı')""", (cid,)):
+        key = "nakit" if method == "Nakit" else "diger" if method == "Kredi Kartı" else "banka"
+        result[key] += cents(amount)
     for status, amount in db.execute("SELECT durum,tutar FROM cek WHERE cari_id=? AND yon='Alınan'", (cid,)):
-        if status in cheque:
-            cheque[status] += cents(amount)
-    return cash + cheque["Tahsil Edildi"], sum(cheque[k] for k in ("Bekliyor","Portföyde","Tahsilde")), cheque["Ciro Edildi"]
+        key = ("cek_tahsil" if status == "Tahsil Edildi" else
+               "cek_bekleyen" if status in ("Bekliyor","Portföyde","Tahsilde") else
+               "cek_ciro" if status == "Ciro Edildi" else "cek_diger")
+        result[key] += cents(amount)
+    return result
+
+
+def customer_payment_breakdown(db, cid):
+    p = customer_payment_details(db, cid)
+    return p["nakit"] + p["banka"] + p["diger"] + p["cek_tahsil"], p["cek_bekleyen"], p["cek_ciro"]
+
+
+def customer_payment_lines(p):
+    return [("Nakit", p["nakit"]), ("Banka / Havale", p["banka"]),
+            ("Diğer tahsilat", p["diger"]), ("Tahsil edilen çek", p["cek_tahsil"]),
+            ("Tahsilatı bekleyen çek", p["cek_bekleyen"]), ("Ciro edilmiş çek", p["cek_ciro"]),
+            ("Diğer durumdaki çek", p["cek_diger"])]
+
+
+def cheque_detail_for_movement(db, cid, kind, description, method, amount):
+    if method != "Çek" or kind != "Alacak":
+        return ""
+    marker = re.search(r"\[ÇEK:(\d+)\]", description or "")
+    params = (cid, int(marker[1])) if marker else (cid, amount, description or "")
+    condition = "id=?" if marker else "tutar=? AND COALESCE(notlar,'')=?"
+    matches = db.execute(
+        f"SELECT cek_no,banka,vade,durum FROM cek WHERE cari_id=? AND yon='Alınan' AND {condition}", params
+    ).fetchall()
+    if len(matches) != 1:
+        return "Çek bağlantısı doğrulanamadı; Bağlı Çekler sekmesini kontrol edin."
+    no, bank, due, status = matches[0]
+    return f"Çek no: {no or '—'} · Banka: {bank or '—'} · Vade: {display_date(due) if due else '—'} · Durum: {status or '—'}"
+
 
 def detailed_debt_report(db):
     """Read-only single-snapshot report. Ledger balance is authoritative, never inferred from sales."""
@@ -1174,7 +1205,7 @@ def detailed_debt_report(db):
         rows.append(("Kalan borç",None,None,max(debt-credit,0)/100))
         # A prepaid customer can still have unpriced m³; never show their advance as debt.
         if credit > debt:
-            rows.append(("Fazla ödeme (borç değil)",None,None,(credit-debt)/100))
+            rows.append(("Fazla Ödeme Bakiyesi",None,None,(credit-debt)/100))
         result[group].append((cid, name, max(debt-credit,0), total_quantity, rows))
     for records in result.values():
         records.sort(key=lambda r: r[1].casefold())
@@ -1291,10 +1322,10 @@ def cari_movement_description(kind, category, description, payment, sale=None):
 def cari_balance_label(value, *, short=False, currency=False):
     amount = invoice_money(abs(value)) + (" TL" if currency else "")
     if value > 0.005:
-        return amount + (" (B)" if short else " (Borç)")
+        return amount + " (Borçlu)"
     if value < -0.005:
-        return amount + (" (A)" if short else " (Alacak)")
-    return amount + ("" if short else " (Kapalı)")
+        return amount + " (Fazla Ödeme)"
+    return amount + " (Hesap Kapalı)"
 
 
 def cari_pdf_details(category, note, method, movement_id):
@@ -1568,14 +1599,10 @@ class HoytasApp(tk.Tk):
             import ctypes
 
             ctypes.windll.user32.SetProcessDPIAware()
+        set_app_identity()
         super().__init__()
         self.title(f"HOYTAŞ Hazır Beton | Finans ve İşletme Yönetimi v{APP_VERSION}")
-        icon = os.path.join(APP_DIR, "HOYTAS.ico")
-        if os.name == "nt" and os.path.isfile(icon):
-            try:
-                self.iconbitmap(default=icon)
-            except tk.TclError:
-                pass
+        set_app_window_icon(self)
         self.geometry(f"{min(1440,self.winfo_screenwidth()-32)}x{min(900,self.winfo_screenheight()-80)}")
         self.minsize(800, 550)
         self.configure(bg="#F3F5F4")
@@ -3129,11 +3156,13 @@ class HoytasApp(tk.Tk):
         summary = ttk.Frame(top, style="CariSummary.TFrame")
         summary.pack(fill="x", pady=(6, 0))
         with connect() as payment_db:
-            collected, pending, endorsed = customer_payment_breakdown(payment_db, cari_id)
+            payment_details = customer_payment_details(payment_db, cari_id)
+            cheque_details = {r[0]: cheque_detail_for_movement(payment_db, cari_id, r[2], r[4], r[5], r[6]) for r in moves}
         metrics = [
             ("Toplam Borç", f"{invoice_money(totals[0])} TL"),
-            ("Ödeme / Mahsup", f"{invoice_money(totals[1])} TL"),
-            ("Kalan Bakiye", cari_balance_label(balance, currency=True)),
+            ("Alınan Ödeme / Mahsup", f"{invoice_money(totals[1])} TL"),
+            ("Kalan Borç", f"{invoice_money(max(balance, 0))} TL"),
+            ("Fazla Ödeme Bakiyesi", f"{invoice_money(max(-balance, 0))} TL"),
         ]
         if sales:
             metrics.append(("Toplam Beton", f"{format_m3(total_m3)} m³"))
@@ -3146,9 +3175,11 @@ class HoytasApp(tk.Tk):
             metric.grid(row=0, column=column, sticky="ew", padx=(0, 4))
             ttk.Label(metric, text=label, style="CariSummary.TLabel").pack(anchor="w")
             ttk.Label(metric, text=value, style="CariSummary.TLabel",
-                      font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        ttk.Label(top, text=(f"Tahsil edilen: {invoice_money(collected / 100)} TL   |   Bekleyen çek: {invoice_money(pending / 100)} TL   |   Ciro edilmiş çek: {invoice_money(endorsed / 100)} TL"),
-                  style="CariSummary.TLabel", padding=(10,4)).pack(fill="x",pady=(3,0))
+                      font=("Segoe UI", 12, "bold"), foreground=("#9B1C1C" if label == "Kalan Borç" and balance > 0 else "#216438" if label == "Fazla Ödeme Bakiyesi" and balance < 0 else "#174D30")).pack(anchor="w")
+        payment_labels = customer_payment_lines(payment_details)
+        for items in (payment_labels[:3], payment_labels[3:]):
+            ttk.Label(top, text="   |   ".join(f"{label}: {invoice_money(amount / 100)} TL" for label, amount in items),
+                      style="CariSummary.TLabel", padding=(10,3)).pack(fill="x",pady=(2,0))
         if open_invoice:
             ttk.Label(top, text=(f"Faturalı kalan: {invoice_money(open_invoice / 100)} TL   |   "
                   f"Faturaya bağlanmamış: {unbilled_count} satış · {invoice_money(unbilled_amount / 100)} TL"),
@@ -3161,7 +3192,7 @@ class HoytasApp(tk.Tk):
         movement_actions.pack(fill="x", pady=(0, 4))
         mt = self._tree(mf, ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye"),
                         ("ID", "Tarih", "Tür", "İşlem", "Açıklama / Belge", "Ödeme", "Borç (TL)", "Ödeme / Mahsup (TL)", "İşlem Sonu Bakiye"),
-                        (45, 95, 65, 110, 290, 90, 110, 110, 145), show_id=False,
+                        (45, 92, 65, 90, 270, 90, 100, 120, 200), show_id=False,
                         print_button=False)
         edit_movement = ttk.Button(movement_actions, text="Hareketi Düzenle",
                                    command=lambda: refresh_card(lambda _cari: self.edit_selected(mt, "hareket")))
@@ -3198,7 +3229,11 @@ class HoytasApp(tk.Tk):
             bal += debt-credit
             sale = sales_by_id.get(linked_beton_sale_id(r[4]))
             description = cari_movement_description(r[2], r[3], r[4], r[5], sale)
+            if cheque_details[r[0]]:
+                description += " · " + cheque_details[r[0]]
             amounts[r[0]] = (debt, credit)
+            mt._row_tags = getattr(mt, "_row_tags", {})
+            mt._row_tags[str(r[0])] = "debt_unpaid" if bal > 0 else "debt_closed"
             movement_rows.append((r[0],r[1],r[2],r[3],description,r[5] or "—",
                                   invoice_money(debt) if debt else "—",invoice_money(credit) if credit else "—",
                                   cari_balance_label(bal, short=True)))
@@ -3232,7 +3267,7 @@ class HoytasApp(tk.Tk):
             debit = sum((amounts[r[0]][0] for r in rows), Decimal("0"))
             credit = sum((amounts[r[0]][1] for r in rows), Decimal("0"))
             movement_summary.configure(text=f"Listelenen {len(rows)}/{len(moves)} işlem  |  "
-                f"Borç {invoice_money(debit)} TL  |  Alacak {invoice_money(credit)} TL  |  "
+                f"Borç {invoice_money(debit)} TL  |  Ödeme / Mahsup {invoice_money(credit)} TL  |  "
                 f"Genel bakiye {cari_balance_label(balance, currency=True)}")
         mt._on_search = update_movement_summary
         self.fill_tree(mt, movement_rows)
@@ -3808,10 +3843,14 @@ class HoytasApp(tk.Tk):
             debt = sum(safe_float(r[5] or 0) for r in moves if r[1] == "Borç")
             credit = sum(safe_float(r[5] or 0) for r in moves if r[1] == "Alacak")
             with connect() as payment_db:
+                payment_details = customer_payment_details(payment_db, cari_id)
                 actual_collected, pending_cheques, endorsed_cheques = customer_payment_breakdown(payment_db, cari_id)
+                cheque_details = {r[6]: cheque_detail_for_movement(payment_db, cari_id, r[1], r[3], r[4], r[5]) for r in moves}
             summary.append(["Toplam Borç (TL)", debt])
             summary.append(["Ödeme / Mahsup (TL)", credit])
             summary.append(["Net Bakiye (TL)", debt-credit])
+            summary.append(["Kalan Borç (TL)", max(debt-credit,0)])
+            summary.append(["Fazla Ödeme Bakiyesi (TL)", max(credit-debt,0)])
             quantities_and_prices = [(safe_float(row[2] or 0), safe_float(row[3] or 0)) for row in sales]
             total_m3 = sum(quantity for quantity, _ in quantities_and_prices)
             prices = {price for _, price in quantities_and_prices}
@@ -3830,6 +3869,8 @@ class HoytasApp(tk.Tk):
                           ("Tahsil Edilen (TL)", actual_collected / 100),
                           ("Tahsilatı Bekleyen Çek (TL)", pending_cheques / 100),
                           ("Ciro Edilmiş Çek (TL)", endorsed_cheques / 100)]
+            money_rows.extend((label + " (TL)", amount / 100) for label, amount in customer_payment_lines(payment_details)
+                              if label not in ("Tahsilatı bekleyen çek","Ciro edilmiş çek"))
             total_transport = sum(row[9] for row in sales)
             if total_transport:
                 money_rows.insert(0, ("Toplam Mikser Nakliye (TL)", total_transport))
@@ -3846,6 +3887,8 @@ class HoytasApp(tk.Tk):
                 movement_id = r[6]
                 balance += safe_float(r[5] or 0) if r[1] == "Borç" else -safe_float(r[5] or 0)
                 description = cari_movement_description(r[1], r[2], r[3], r[4], sale_details.get(linked_beton_sale_id(r[3])))
+                if cheque_details[movement_id]:
+                    description += " · " + cheque_details[movement_id]
                 sh.append([display_date(r[0]), r[1], r[2], f"{description} | Fiş No {movement_id}", r[4],
                            safe_float(r[5] or 0) if r[1] == "Borç" else 0,
                            safe_float(r[5] or 0) if r[1] == "Alacak" else 0, round(balance, 2)])
@@ -3918,9 +3961,11 @@ class HoytasApp(tk.Tk):
                 sh.row_dimensions[rr].height = max(26, 15 * (1 + len(str(sh.cell(rr, 4).value or "")) // 50))
                 for cc, fill in ((6, "FFF2ED"), (7, "EAF5EC"), (8, "E6EEE7")):
                     sh.cell(rr, cc).fill = PatternFill("solid", fgColor=fill)
-                sh.cell(rr, 8).number_format = '#,##0.00" (B)";#,##0.00" (A)";0.00'
-            sh.cell(sh.max_row, 8).number_format = '#,##0.00" (B)";#,##0.00" (A)";0.00'
-            summary.cell(7, 2).number_format = '#,##0.00" TL (Borç)";#,##0.00" TL (Alacak)";0.00" TL (Kapalı)"'
+                sh.cell(rr, 8).number_format = '#,##0.00" (Borçlu)";#,##0.00" (Fazla Ödeme)";0.00" (Hesap Kapalı)"'
+            sh.cell(sh.max_row, 8).number_format = '#,##0.00" (Borçlu)";#,##0.00" (Fazla Ödeme)";0.00" (Hesap Kapalı)"'
+            sh.column_dimensions["H"].width = 34
+            for idx in (8,9): summary.cell(idx, 2).number_format = '#,##0.00 "TL"'
+            summary.cell(7, 2).number_format = '#,##0.00" TL (Borçlu)";#,##0.00" TL (Fazla Ödeme)";0.00" TL (Hesap Kapalı)"'
             for ws in wb.worksheets:
                 for row in ws.iter_rows():
                     for cell in row:
@@ -7243,16 +7288,17 @@ class HoytasApp(tk.Tk):
                     if sale:
                         cinsi, m3, fiyat, pompa, toplam, notlar, durum, santiye, nakliye = sale
                         sale = (cinsi, m3, fiyat, pompa, toplam, santiye, notlar, durum, nakliye)
+                    cheque_detail = cheque_detail_for_movement(c, cari_id, tur, acik, _odeme, tutar)
                     acik = cari_movement_description(tur, kat, acik, _odeme, sale)
+                    if cheque_detail:
+                        acik += " · " + cheque_detail
                     amount = cents(tutar)
                     debit = amount if tur == "Borç" else 0
                     credit = amount if tur == "Alacak" else 0
                     total_debit += debit
                     total_credit += credit
                     balance = total_debit - total_credit
-                    balance_label = invoice_money(Decimal(abs(balance)) / 100)
-                    if balance:
-                        balance_label += " (B)" if balance > 0 else " (A)"
+                    balance_label = cari_balance_label(Decimal(balance)/100)
                     description = cari_pdf_details(kat, acik, _odeme, move_id)
                     rows.append([display_date(tarih), description,
                                  invoice_money(Decimal(debit) / 100) if debit else "",
@@ -7276,7 +7322,7 @@ class HoytasApp(tk.Tk):
                     ("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),
                 ]))
                 story.extend([headline, Spacer(1,8),
-                    Paragraph(f"{len(moves)} hesap hareketi · Tarih sırasına göre · B: Borç, A: Alacak; bakiye her işlem sonrasındaki genel cari bakiyedir.", normal),
+                    Paragraph(f"{len(moves)} hesap hareketi · Tarih sırasına göre · Bakiye her işlem sonrasındaki genel cari bakiyedir. Bekleyen çek nakit tahsilat değildir.", normal),
                     Spacer(1,8)])
                 invoiced, unbilled_count, unbilled = customer_invoice_totals(c, cari_id)
                 actual_collected, pending_cheques, endorsed_cheques = customer_payment_breakdown(c, cari_id)
@@ -7299,9 +7345,12 @@ class HoytasApp(tk.Tk):
                         ["Faturaya Bağlanmamış Satış Tutarı",
                          invoice_money(Decimal(unbilled) / 100) + f" TL ({unbilled_count} satış)"],
                     ])
-                balance_type = (" (Borç)" if balance > 0 else " (Alacak)") if balance else ""
-                cari_summary_rows.append(["Genel Cari Bakiye",
-                                          invoice_money(Decimal(abs(balance)) / 100) + " TL" + balance_type])
+                cari_summary_rows.extend([
+                    ["Kalan Borç", invoice_money(max(balance,0)/100) + " TL"],
+                    ["Fazla Ödeme Bakiyesi", invoice_money(max(-balance,0)/100) + " TL"],
+                    ["Genel Cari Bakiye", cari_balance_label(Decimal(balance)/100, currency=True)]])
+                cari_summary_rows.extend([label, invoice_money(amount/100) + " TL"] for label, amount in customer_payment_lines(customer_payment_details(c,cari_id))
+                                         if amount and label not in ("Tahsilatı bekleyen çek","Ciro edilmiş çek"))
             elif report_type=="Cari Beton Satış Dökümü":
                 cari=c.execute("SELECT unvan,telefon,vergi_no FROM cari WHERE id=?",(cari_id,)).fetchone()
                 if not cari: raise ValueError("Cari hesap bulunamadı.")
@@ -7324,7 +7373,7 @@ class HoytasApp(tk.Tk):
                 sale_details = {r[0]:r[1:] for r in c.execute("""SELECT b.id,b.beton_cinsi,b.miktar_m3,b.birim_fiyat,
                     b.pompa_ucreti,b.toplam,COALESCE(s.ad,''),b.aciklama,b.odeme_durumu,b.mikser_nakliye_ucreti
                     FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=?""", (cari_id,))}
-                story.append(Paragraph(f"Cari No: {cari_id} · {len(moves)} hesap hareketi · B: Borç, A: Alacak", normal))
+                story.append(Paragraph(f"Cari No: {cari_id} · {len(moves)} hesap hareketi", normal))
                 story.append(Spacer(1,6))
                 rows=[["Tarih","Tür","İşlem","Açıklama / Belge","Ödeme Yöntemi","Borç (TL)","Ödeme / Mahsup (TL)","Bakiye (TL)"]]
                 balance=Decimal("0")
@@ -7335,6 +7384,9 @@ class HoytasApp(tk.Tk):
                     else: credit += amount
                     balance=debit-credit
                     detail = cari_movement_description(tur,kategori,acik,odeme,sale_details.get(linked_beton_sale_id(acik)))
+                    cheque_detail = cheque_detail_for_movement(c, cari_id, tur, acik, odeme, tutar)
+                    if cheque_detail:
+                        detail += " · " + cheque_detail
                     rows.append([display_date(tarih),tur,kategori,f"{detail}\nFiş No {movement_id}",odeme,
                                  invoice_money(amount) if tur == "Borç" else "",invoice_money(amount) if tur == "Alacak" else "",
                                  cari_balance_label(balance, short=True)])

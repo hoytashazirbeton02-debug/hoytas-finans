@@ -1,13 +1,16 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v158-debt-report]
+    branches: [feature/v159-payment-icon]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
       - 'test_advance_offset.py'
       - 'test_v157_supplier.py'
       - 'test_v158_debt_report.py'
+      - 'test_v159_payment.py'
+      - 'hybrid_branding.py'
+      - 'hybrid_runtime.py'
       - 'CANLI_GUNCELLEME.json'
       - 'DEGISIKLIKLER_v*.txt'
       - 'Baslat.vbs'
@@ -72,6 +75,9 @@ jobs:
           python test_v158_debt_report.py --desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v159_payment.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v136_forms.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -86,7 +92,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v158-debt-report'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v159-payment-icon'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

@@ -16,3 +16,31 @@ def set_brand_logo(label, max_size=96, *, compound="none"):
     logo.thumbnail((pixels, pixels), Image.Resampling.LANCZOS)
     label.brand_image = ImageTk.PhotoImage(logo, master=label)
     label.configure(image=label.brand_image, compound=compound)
+
+
+def set_app_identity():
+    """Give Python-hosted HOYTAŞ its own stable Windows taskbar identity."""
+    import os
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("HOYTAS.Finans.Isletme")
+
+
+def set_app_window_icon(root):
+    ico = Path(__file__).with_name("HOYTAS.ico")
+    logo = Path(__file__).with_name("hoytas_logo.png")
+    if logo.is_file():
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(logo) as source:
+                icon = source.convert("RGBA")
+            icon.thumbnail((64, 64), Image.Resampling.LANCZOS)
+            root._hoytas_icon = ImageTk.PhotoImage(icon, master=root)
+            root.iconphoto(True, root._hoytas_icon)
+        except (OSError, tk.TclError, ImportError):
+            pass
+    if ico.is_file():
+        try:
+            root.iconbitmap(default=str(ico))
+        except tk.TclError:
+            pass
