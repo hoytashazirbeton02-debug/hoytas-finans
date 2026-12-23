@@ -63,14 +63,13 @@ def debt_display_block(record):
 def build_debt_workbook(groups, logo_path):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.worksheet.pagebreak import Break
     from openpyxl.worksheet.page import PageMargins
     from openpyxl.drawing.image import Image
     from openpyxl.utils import get_column_letter
 
-    heights = {"customer": 23, "header": 19, "normal": 16, "subtotal": 19,
-               "balance": 22, "warning": 19, "note": 16, "gap": 8,
-               "title": 34, "subtitle": 19, "summary": 23, "summary2": 22}
+    heights = {"customer": 19, "header": 15, "normal": 15, "subtotal": 15,
+               "balance": 15, "warning": 15, "note": 15, "gap": 6,
+               "title": 27, "subtitle": 15, "summary": 15, "summary2": 15}
     fills = {"customer": NAVY, "header": HEADER, "subtotal": HEADER, "balance": GREEN,
              "warning": AMBER, "summary": GREEN, "summary2": PALE}
     wb = Workbook()
@@ -80,21 +79,20 @@ def build_debt_workbook(groups, logo_path):
     for group, records in [("Genel Özet", all_records), *groups.items()]:
         sheet = wb.create_sheet(group)
         sheet.sheet_view.showGridLines = False
-        # A4 fixed-width print area; explicit row breaks rather than a fit-to-page
-        # setting that can ignore manual page breaks in desktop Excel.
-        for i, width in enumerate((38, 12, 22, 22), 1):
+        # Match the compact 17 December report: landscape, one page wide,
+        # unlimited pages tall. No forced page breaks or horizontal spill.
+        for i, width in enumerate((48, 12, 22, 24), 1):
             sheet.column_dimensions[get_column_letter(i)].width = width
         sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
-        sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
-        sheet.sheet_properties.pageSetUpPr.fitToPage = False
-        sheet.sheet_properties.pageSetUpPr.autoPageBreaks = False
-        sheet.page_setup.scale = 100
+        sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.sheet_properties.pageSetUpPr.autoPageBreaks = True
         sheet.page_setup.fitToWidth = 1
         sheet.page_setup.fitToHeight = 0
-        sheet.page_margins = PageMargins(left=.27, right=.27, top=.32, bottom=.35,
-                                        header=.12, footer=.15)
+        sheet.page_margins = PageMargins(left=.25, right=.25, top=.25, bottom=.25,
+                                        header=0, footer=.1)
         sheet.print_options.horizontalCentered = True
-        sheet.print_title_rows = "1:3"
+        sheet.print_title_rows = "1:4"
         sheet.oddFooter.left.text = "HOYTAŞ Finans"
         sheet.oddFooter.right.text = "Sayfa &P / &N"
         sheet.freeze_panes = "A6"
@@ -107,7 +105,7 @@ def build_debt_workbook(groups, logo_path):
                     cell.data_type = "s"
                 color = WHITE if style == "customer" else ("174D30" if style in ("balance","summary") else
                             "925C10" if style == "warning" else NAVY)
-                cell.font = Font(name="Calibri", size=15 if style == "title" else 11 if style in ("customer","balance","summary") else 10,
+                cell.font = Font(name="Calibri", size=16 if style == "title" else 10,
                                  color=color, bold=style in ("customer","header","title","subtotal","balance","summary","summary2"))
                 if style in fills:
                     cell.fill = PatternFill("solid", fgColor=fills[style])
@@ -127,11 +125,11 @@ def build_debt_workbook(groups, logo_path):
         add("title",(f"HOYTAŞ  |  {group} - Borç Dökümü",None,None,None))
         if Path(logo_path).is_file():
             logo = Image(logo_path)
-            logo.width, logo.height = 42, 34
+            logo.width, logo.height = 35, 32
             sheet.add_image(logo,"A1")
             sheet["A1"].alignment=Alignment(vertical="center",horizontal="left",indent=6)
         add("subtitle",(f"Güncel kayıtlar: {datetime.now():%d.%m.%Y %H:%M}   •   Beton cinsi ve birim fiyata göre",None,None,None))
-        add("subtitle",("Bilgi satırları borçtan ikinci kez düşülmez. Fiyatı girilmemiş satışlar ayrıca gösterilir.",None,None,None))
+        add("subtitle",("Fiyat bekleyen satışlar ayrı gösterilir. Bilgi satırları borçtan tekrar düşülmez.",None,None,None))
         total = sum((record[3] for record in records),Decimal(0))
         add("summary",(f"TOPLAM KALAN BORÇ · {len(records)} cari",None,None,sum(record[2] for record in records)/100))
         add("summary2",("Toplam beton (m³)",float(total),"Fiyat bekleyen (m³)",float(report_pending_quantity(records))))
@@ -145,42 +143,26 @@ def build_debt_workbook(groups, logo_path):
             for name, block in groups.items():
                 for record in block:
                     add("normal",(record[1],None,name,record[2]/100))
-            sheet.print_area=f"A1:D{sheet.max_row}"
+            # The full customer index stays on screen; do not print a duplicate list.
+            sheet.print_area="A1:D10"
             continue
-        # Conservative 760pt body height includes repeated 72pt header.
-        repeat = heights["title"]+2*heights["subtitle"]
-        used = repeat+heights["summary"]+heights["summary2"]
-        budget = 760
-        def break_page():
-            nonlocal used
-            sheet.row_breaks.append(Break(id=sheet.max_row))
-            used = repeat
+        # Compact customer blocks, as in the original report.
         for record in records:
-            block=list(debt_display_block(record))
-            # Height for long trade names is increased; all row heights feed the print budget.
-            def row_height(style, row):
-                return max(heights[style], 34 if style=="customer" and len(str(row[0]))>60
-                           else 29 if style=="normal" and len(str(row[0]))>42 else 0)
-            block_height=sum(row_height(style,row) for style,row in block)+heights["gap"]
-            if used+block_height>budget and used>repeat and sheet.max_row>5:
-                break_page()
-            if used+block_height<=budget:
-                for style, row in block:
-                    used+=add(style,row,height=row_height(style,row))
-            else:
-                # An unusually long customer may span pages, but reprint its
-                # own name and the table headings on each continuation page.
-                for index,(style,row) in enumerate(block):
-                    height=row_height(style,row)
-                    if index>=2 and used+height>budget:
-                        break_page()
-                        continued=(str(record[1])+" (devam)",None,None,None)
-                        used+=add("customer",continued,height=row_height("customer",continued))
-                        used+=add("header",HEADERS)
-                    used+=add(style,row,height=height)
-            if used+heights["gap"]<=budget:
-                used+=add("gap",(None,None,None,None))
+            for style, row in debt_display_block(record):
+                if style == "note":
+                    continue  # one small separator replaces note + blank rows
+                height = heights[style]
+                if style == "customer" and len(str(row[0])) > 88:
+                    height = 29
+                elif style == "normal" and len(str(row[0])) > 52:
+                    height = 27
+                add(style,row,height=height)
+            add("gap",(None,None,None,None))
         if not records:
             add("subtitle",("Bu grupta açık borç veya fiyat bekleyen beton yok.",None,None,None))
+            if group == "Sınıflandırılacak":
+                sheet.sheet_state = "hidden"  # avoid printing a redundant empty page
         sheet.print_area=f"A1:D{sheet.max_row}"
+    # Open the actual report, not the index; Excel prints the active sheet by default.
+    wb.active = wb.sheetnames.index('Firmalar')
     return wb

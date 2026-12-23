@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 164
+APP_VERSION = 165
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -3818,6 +3818,8 @@ class HoytasApp(tk.Tk):
                 table = self._tree(page, columns, titles, print_button=False)
                 self.fill_tree(table, [tuple("" if value is None else value for value in row)
                                        for row in sheet.iter_rows(min_row=2, values_only=True)])
+        if getattr(workbook, "_hoytas_debt_report", False):
+            notebook.select(workbook.index(workbook.active))
         approved = False
 
         def approve():

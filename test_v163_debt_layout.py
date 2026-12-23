@@ -45,11 +45,18 @@ class DebtLayout(unittest.TestCase):
             self.assertTrue(any(r[0]=="C25" and r[2]==3500 and r[3]==7000 for r in sheet.values))
             self.assertTrue(any(r[0]=="Kalan borç" and r[3]==32000 for r in sheet.values))
             self.assertFalse(any(r[2]=="Fiyat girilmemiş" for r in sheet.values))
-            self.assertEqual(sheet.sheet_properties.pageSetUpPr.fitToPage,False)
+            self.assertTrue(sheet.sheet_properties.pageSetUpPr.fitToPage)
+            self.assertEqual(sheet.page_setup.orientation,"landscape")
+            self.assertEqual(sheet.page_setup.fitToWidth,1)
+            self.assertEqual(sheet.page_setup.fitToHeight,0)
+            self.assertEqual(wb.active.title,"Firmalar")
+            self.assertEqual(wb["Sınıflandırılacak"].sheet_state,"hidden")
+            self.assertEqual(str(wb["Genel Özet"].print_area),"\'Genel Özet\'!$A$1:$D$10")
+            self.assertEqual(len(sheet.row_breaks.brk),0)
             self.assertTrue(sheet.print_title_rows)
             wb.close()
 
-    def test_blocks_and_page_breaks(self):
+    def test_compact_blocks_and_print_fit(self):
         def rec(i, n=3):
             name=f"Firma {i}"
             rows=[(name,None,None,None)]+[("C30",1,100+j,100+j) for j in range(n)]
@@ -65,12 +72,15 @@ class DebtLayout(unittest.TestCase):
         self.assertEqual(len(names),len(recordlist))
         for r in names:
             self.assertEqual(sheet.cell(r+1,1).value,"Beton cinsi / İşlem")
-        for br in sheet.row_breaks.brk:
-            self.assertIn(br.id+1,names)
-        self.assertTrue(sheet.row_breaks.brk)
+        self.assertFalse(sheet.row_breaks.brk)
+        self.assertTrue(sheet.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual(sheet.page_setup.fitToWidth,1)
+        self.assertEqual(sheet.page_setup.orientation,"landscape")
+        self.assertEqual([sheet.column_dimensions[c].width for c in "ABCD"],[48,12,22,24])
+        self.assertTrue(all(sheet.row_dimensions[r].height <= 19 for r in names))
         long=build_debt_workbook(groups(rec(99,90)),"missing")["Firmalar"]
-        for br in long.row_breaks.brk:
-            self.assertIn("(devam)",long.cell(br.id+1,1).value)
+        self.assertFalse(long.row_breaks.brk)
+        self.assertEqual(long.page_setup.fitToHeight,0)
         self.assertEqual(sum(1 for r in long.values if r[0]=="C30"),90)
         # Potential unpriced credit is not treated as a positive debt.
         p=(700,"Fiyat Bekliyor",0,Decimal(2),[("Fiyat Bekliyor",None,None,None),

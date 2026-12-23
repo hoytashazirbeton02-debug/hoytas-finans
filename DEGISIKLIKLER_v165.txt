@@ -1,0 +1,5 @@
+HOYTAŞ v165
+- Firma ve şahıs Excel borç dökümleri 17 Aralık kompakt şablonunun A4 yatay, tek sayfa genişliği, 10 punto ve 15 punto satır düzenine döndü.
+- Gereksiz not/boşluk satırları ve zorunlu sayfa sonları kaldırıldı. Uzun listeler otomatik bölünür; kayıtlar eksilmez.
+- Genel özetin yalnızca toplamları yazdırılır; cari dizini dosyada korunur. Boş sınıflandırma sayfası yazdırılmaz.
+- Excel ve önizleme Firmalar sayfasıyla açılır. v164 cari kontrolü ve güncel bakiyeler korunur.
