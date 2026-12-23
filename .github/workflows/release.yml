@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v162-daily-update]
+    branches: [feature/v163-clear-debt-report]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -12,6 +12,8 @@ on:
       - 'test_v160_recovery.py'
       - 'test_v161_taskbar.py'
       - 'test_v162_daily_update.py'
+      - 'test_v163_debt_layout.py'
+      - 'hybrid_debt_report_layout.py'
       - 'hybrid_windows_icon.py'
       - 'hybrid_shortcut_setup.py'
       - 'HOYTAS_Dogrudan_Kisayol.vbs'
@@ -87,6 +89,9 @@ jobs:
           python test_v158_debt_report.py --desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v163_debt_layout.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v159_payment.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -115,7 +120,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v162-daily-update'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,5 @@
+HOYTAŞ v163
+- Güncel Borç Dökümü: ayrı cari blokları, tekrar eden beton başlıkları, toplam m³, kayıtlı borç ve ödeme/mahsup ayrımı.
+- Fiyat bekleyen beton ve bekleyen çek vurgusu, not alanı, A4 sayfa sınırları.
+- Excel önizlemesi renkli; dışa aktarım sırasında güncel veriler yeniden okunur.
+- Muhasebe hesapları, veri tabanı ve günlük güncelleme programı değişmez.

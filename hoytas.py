@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 162
+APP_VERSION = 163
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -60,7 +60,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -1222,52 +1222,8 @@ def debt_report_rows(records):
     return rows
 
 def debt_report_workbook(groups, logo_path):
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment
-    from openpyxl.utils import get_column_letter
-    wb = Workbook()
-    wb.remove(wb.active)
-    for group, records in groups.items():
-        if group == "Sınıflandırılacak" and not records:
-            continue
-        sheet = wb.create_sheet(group)
-        sheet.append(DEBT_REPORT_HEADERS)
-        sheet.append([f"HOYTAŞ / {group} · {datetime.now():%d.%m.%Y %H:%M}"])
-        sheet.append(["Borç, cari hareketlerden alınır; çek ve tahsilat bilgileri ayrıca gösterilir."])
-        sheet.merge_cells("A2:D2")
-        sheet.merge_cells("A3:D3")
-        blocks = debt_report_rows(records)
-        for entry in blocks:
-            sheet.append(entry)
-        heads = {4}
-        row = 5
-        for record in records:
-            heads.add(row)
-            row += len(record[4])
-        for row in sheet.iter_rows():
-            for cell in row:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-                if cell.row in heads or cell.row == 1:
-                    cell.fill = PatternFill("solid", fgColor="174D30")
-                    cell.font = Font(bold=True, color="FFFFFF")
-                elif sheet.cell(cell.row, 1).value == "Kalan borç":
-                    cell.fill = PatternFill("solid", fgColor="DCEBDD")
-                    cell.font = Font(bold=True, color="174D30")
-                if isinstance(cell.value, (int,float)) and cell.column > 1:
-                    cell.number_format = '#,##0.##' if cell.column == 2 else '#,##0.00'
-                cell.alignment = Alignment(vertical="center", wrap_text=True)
-        for idx, width in enumerate((55,15,24,23),1):
-            sheet.column_dimensions[get_column_letter(idx)].width = width
-        for idx in range(1,sheet.max_row+1):
-            sheet.row_dimensions[idx].height = 30 if idx != 3 else 34
-        sheet.freeze_panes = "A4"
-    prepare_cari_excel_print_layout(wb,logo_path)
-    for sheet in wb.worksheets:
-        sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
-        sheet.page_setup.fitToHeight = 0
-        sheet.print_title_rows = "1:1"
-    return wb
+    from hybrid_debt_report_layout import build_debt_workbook
+    return build_debt_workbook(groups, logo_path)
 
 
 def format_beton_aciklama(cinsi, miktar, birim_fiyat, pompa_ucreti=0, toplam=None,
@@ -3818,11 +3774,32 @@ class HoytasApp(tk.Tk):
         for sheet in workbook.worksheets:
             page = ttk.Frame(notebook, padding=4)
             notebook.add(page, text=sheet.title)
-            titles = [str(cell.value or "") for cell in sheet[1]]
-            columns = tuple(f"col{i}" for i in range(len(titles)))
-            table = self._tree(page, columns, titles, print_button=False)
-            self.fill_tree(table, [tuple("" if value is None else value for value in row)
-                                   for row in sheet.iter_rows(min_row=2, values_only=True)])
+            if getattr(workbook,"_hoytas_debt_report",False):
+                from hybrid_debt_report_layout import HEADERS, NAVY, HEADER, GREEN, AMBER, PALE
+                table=self._tree(page,("id","label","m3","fiyat","tutar"),("ID",*HEADERS),
+                                 (1,380,120,170,170),show_id=False,print_button=False)
+                table._search_entry.configure(state="disabled")
+                for event in ("<Double-1>","<Button-3>","<Control-Button-1>"):
+                    table.unbind(event)
+                palette={NAVY:("customer","#FFFFFF"),HEADER:("header","#17354A"),
+                         GREEN:("total","#174D30"),AMBER:("warning","#925C10"),PALE:("summary","#17354A")}
+                for color,(tag,foreground) in palette.items():
+                    table.tag_configure(tag,background="#"+color,foreground=foreground,font=("Segoe UI",10,"bold"))
+                displayed=[]
+                table._row_tags={}
+                for i,cells in enumerate(sheet.iter_rows(),1):
+                    values=tuple("" if c.value is None else invoice_money(c.value) if isinstance(c.value,(int,float)) else str(c.value) for c in cells)
+                    displayed.append((str(i),*values))
+                    color=str(cells[0].fill.fgColor.rgb)[-6:]
+                    if cells[0].fill.patternType=="solid" and color in palette:
+                        table._row_tags[str(i)]=palette[color][0]
+                self.fill_tree(table,displayed)
+            else:
+                titles = [str(cell.value or "") for cell in sheet[1]]
+                columns = tuple(f"col{i}" for i in range(len(titles)))
+                table = self._tree(page, columns, titles, print_button=False)
+                self.fill_tree(table, [tuple("" if value is None else value for value in row)
+                                       for row in sheet.iter_rows(min_row=2, values_only=True)])
         approved = False
 
         def approve():
@@ -4211,11 +4188,16 @@ class HoytasApp(tk.Tk):
         # The report is read-only; prevent generic edit/context-menu actions.
         for event in ("<Double-1>","<Button-3>","<Control-Button-1>"):
             tree.unbind(event)
-        tree.tag_configure("customer",background="#174D30",foreground="#FFFFFF",font=("Segoe UI",10,"bold"))
+        tree.tag_configure("customer",background="#17354A",foreground="#FFFFFF",font=("Segoe UI",10,"bold"))
+        tree.tag_configure("header",background="#EAF0F3",foreground="#17354A",font=("Segoe UI",10,"bold"))
+        tree.tag_configure("subtotal",background="#EAF0F3",foreground="#17354A",font=("Segoe UI",10,"bold"))
+        tree.tag_configure("warning",background="#FFF1DA",foreground="#925C10")
+        tree.tag_configure("balance",background="#E3F1E7",foreground="#174D30",font=("Segoe UI",10,"bold"))
+        tree.tag_configure("gap",background="#FFFFFF")
         tree.tag_configure("total",background="#DCEBDD",foreground="#174D30",font=("Segoe UI",10,"bold"))
         tree.bind("<Double-1>",lambda e:self._classify_debt_report_customer() if tree.identify_row(e.y) else None)
         tree._search_var.trace_add("write",lambda *_:self.refresh_debt_report())
-        ttk.Label(page,text="Fiyat bekleyen beton borca eklenmez; bekleyen çek ve mahsup gerçek tahsilattan ayrıdır.",
+        ttk.Label(page,text="Fiyat bekleyen beton ayrıca gösterilir. Bilgi satırları borçtan tekrar düşülmez. Excel her alındığında güncel kayıtları kullanır.",
                   wraplength=900).pack(anchor="w",pady=6)
 
     def _debt_report_snapshot(self):
@@ -4243,21 +4225,26 @@ class HoytasApp(tk.Tk):
         rows=[("total",*display(first))]
         tags={"total":"total"}
         self._debt_report_names={}
-        for cid,name,_,_,block in records:
-            for i,row in enumerate(block):
+        from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
+        for record in records:
+            cid,name=record[:2]
+            for i,(style,row) in enumerate(debt_display_block(record)):
+                if style=="note":
+                    continue
                 key=f"{cid}:{i}"
                 rows.append((key,*display(row)))
-                if i==0:
-                    tags[key]="customer"
+                tags[key]=style
+                if style=="customer":
                     self._debt_report_names[key]=(cid,name)
-                elif row[0]=="Kalan borç":
-                    tags[key]="total"
+            key=f"{cid}:gap"
+            rows.append((key,"","","",""))
+            tags[key]="gap"
         if not records:
             rows.append(("empty",*display(("Bu grupta kayıt yok.",None,None,None))))
         tree._row_tags=tags
         tree._report_block_search=True
         self.fill_tree(tree,rows)
-        self.debt_report_summary.configure(text=f"{len(records)} cari · Kalan borç: {invoice_money(sum(r[2] for r in records)/100)} TL · Sınıflandırılacak: {len(groups['Sınıflandırılacak'])}")
+        self.debt_report_summary.configure(text=f"{len(records)} cari · Kalan borç: {invoice_money(sum(r[2] for r in records)/100)} TL · Fiyat bekleyen: {format_m3(report_pending_quantity(records)).translate(str.maketrans(',.','.,'))} m³ · Sınıflandırılacak: {len(groups['Sınıflandırılacak'])} · Güncel: {datetime.now():%H:%M}")
 
     def _classify_debt_report_customer(self):
         tree=self.debt_report_tree
@@ -4289,8 +4276,11 @@ class HoytasApp(tk.Tk):
                 defaultextension=".xlsx",filetypes=[("Excel çalışma kitabı","*.xlsx")],
                 initialfile=self._report_filename("Güncel Borç Dökümü",".xlsx"))
             if path:
+                latest=self._debt_report_snapshot()
+                if latest != groups:
+                    wb=debt_report_workbook(latest,os.path.join(APP_DIR,"hoytas_logo.png"))
                 wb.save(path)
-                messagebox.showinfo("Excel kaydedildi",os.path.abspath(path),parent=self)
+                messagebox.showinfo("Excel kaydedildi","Güncel kayıtlarla oluşturuldu.\n"+os.path.abspath(path),parent=self)
         except Exception as exc:
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
