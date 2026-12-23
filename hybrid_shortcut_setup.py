@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 
 from hybrid_identity import replica_slot
@@ -14,11 +15,26 @@ def install_shortcut(*, existing_only=False):
     for path in (pythonw, folder / "HOYTAS.pyw", folder / "HOYTAS.ico"):
         if not path.is_file():
             raise FileNotFoundError(path)
-    command = ["cscript.exe", "//nologo", "HOYTAS_Dogrudan_Kisayol.vbs", str(pythonw)]
+    command = ["cscript.exe", "//nologo", "//U", "HOYTAS_Dogrudan_Kisayol.vbs", str(pythonw)]
     if existing_only:
         command.append("existing-only")
-    subprocess.run(command,
-                   cwd=folder, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    result = subprocess.run(command, cwd=folder, check=True,
+                            stdout=subprocess.PIPE, encoding="utf-16-le",
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    selected = result.stdout.strip().lstrip("\ufeff")
+    if selected:
+        from hybrid_windows_icon import APP_ID, shortcut_app_id
+        shortcut = Path(selected)
+        shortcut_app_id(shortcut)
+        if shortcut_app_id(shortcut, read=True) != APP_ID:
+            raise RuntimeError("HOYTAŞ masaüstü kısayolu kimliği doğrulanamadı")
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            programs = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+            programs.mkdir(parents=True, exist_ok=True)
+            start = programs / "HOYTAS Finans ve Isletme.lnk"
+            if not start.exists() or shortcut_app_id(start, read=True) == APP_ID:
+                shutil.copy2(shortcut, start)
     return pythonw, folder
 
 
@@ -27,7 +43,7 @@ def install_after_update(profile, version, central):
         return
     completed = Path(profile) / f"masaustu-kisayolu-v{version}.ok"
     if not completed.is_file():
-        install_shortcut(existing_only=True)
+        install_shortcut(existing_only=False)
         completed.touch()
 
 

@@ -1,0 +1,5 @@
+HOYTAŞ v161
+- Orijinal logo görseline dokunulmadan ICO'nun tüm boyutları Windows uyumlu DIB biçiminde yeniden kodlandı.
+- Gerçek Windows dış pencere tanıtıcısına küçük/büyük simgeler WM_SETICON ile atanıyor; WM_GETICON ile kontrol ediliyor.
+- Masaüstü ve Başlat menüsü kısayollarının AppUserModelID değeri programla eşleşiyor.
+- v160 otomatik güncelleme, veritabanı ve eşitleme mantığı korunuyor.

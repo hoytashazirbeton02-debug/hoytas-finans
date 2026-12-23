@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v160-sync-auto-install]
+    branches: [feature/v161-native-taskbar]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -10,6 +10,11 @@ on:
       - 'test_v158_debt_report.py'
       - 'test_v159_payment.py'
       - 'test_v160_recovery.py'
+      - 'test_v161_taskbar.py'
+      - 'hybrid_windows_icon.py'
+      - 'hybrid_shortcut_setup.py'
+      - 'HOYTAS_Dogrudan_Kisayol.vbs'
+      - 'HOYTAS.ico'
       - 'hybrid_exchange.py'
       - 'hybrid_replay_recovery.py'
       - 'hybrid_auto_update.py'
@@ -87,6 +92,9 @@ jobs:
           python test_v160_recovery.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v161_taskbar.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v139_update.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -104,7 +112,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v160-sync-auto-install'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v161-native-taskbar'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

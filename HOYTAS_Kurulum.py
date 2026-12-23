@@ -13,7 +13,7 @@ from hybrid_auto_update import fetch_live_update
 
 MANIFEST="https://raw.githubusercontent.com/hoytashazirbeton02-debug/hoytas-finans/refs/heads/v91-hibrit-entegrasyon/canli-manifest.json"
 REQUIRED={"hoytas.py","HOYTAS.pyw","HOYTAS.ico","hoytas_logo.png","CANLI_GUNCELLEME.json","requirements.txt",
-          "HOYTAS_Dogrudan_Kisayol.vbs","hybrid_shortcut_setup.py","hybrid_auto_update.py","hybrid_replay_recovery.py"}
+          "HOYTAS_Dogrudan_Kisayol.vbs","hybrid_shortcut_setup.py","hybrid_auto_update.py","hybrid_replay_recovery.py","hybrid_windows_icon.py"}
 
 
 def extract_verified_package(package, staging, version):

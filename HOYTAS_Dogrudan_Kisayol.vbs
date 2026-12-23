@@ -33,6 +33,7 @@ If selected = "" Then
     selected = canonical
 End If
 SaveLink selected
+WScript.Echo selected
 
 Function IsHoytasLink(path)
     Dim link, label, command
