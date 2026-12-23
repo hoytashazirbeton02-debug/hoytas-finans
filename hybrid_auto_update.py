@@ -1,4 +1,5 @@
 """Unattended, hash-verified downloads for the fixed HOYTAŞ live channel."""
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 import json
@@ -7,6 +8,42 @@ import re
 import tempfile
 import urllib.request
 from pathlib import Path
+
+
+
+# One automatic network check per local calendar day, shared by restarts.
+DAILY_UPDATE_HOUR = 8
+
+
+def _daily_marker(data_dir, day):
+    return Path(data_dir) / "guncelleme_kontrolu" / day.isoformat()
+
+
+def claim_daily_update(data_dir, now=None):
+    """Reserve today's check atomically even if two app instances start."""
+    now = now or datetime.now()
+    if now.hour < DAILY_UPDATE_HOUR:
+        return False
+    marker = _daily_marker(data_dir, now.date())
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with marker.open("x", encoding="ascii"):
+            pass
+    except FileExistsError:
+        return False
+    return True
+
+
+def next_daily_update_delay_ms(data_dir, now=None):
+    """Return time until today's or tomorrow's 08:00 local check."""
+    now = now or datetime.now()
+    today = now.replace(hour=DAILY_UPDATE_HOUR, minute=0, second=0, microsecond=0)
+    if _daily_marker(data_dir, now.date()).exists():
+        target = today + timedelta(days=1)
+    else:
+        target = max(today, now)
+    # Bound local-only timer to an hour to catch sleep or clock adjustments.
+    return min(3600000, max(1000, int((target - now).total_seconds() * 1000)))
 
 
 def fetch_live_update(manifest_request, data_dir, current_version, *, opener=None):

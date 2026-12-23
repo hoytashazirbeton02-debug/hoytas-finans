@@ -1,0 +1,5 @@
+HOYTAŞ v162
+- Canlı otomatik güncelleme kontrolü yerel saat 08.00 itibarıyla günde bir kez.
+- Bilgisayar kapalıysa aynı gün 08.00 sonrası ilk açılışta kontrol.
+- Arka planda SHA-256 doğrulamalı indirme, form/işlem bitene kadar bekleme, yedekleme ve otomatik yeniden başlatma korunur.
+- Manuel kontrol ve cari eşitleme sıklığı değişmez.

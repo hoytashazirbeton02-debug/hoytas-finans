@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 161
+APP_VERSION = 162
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -2409,7 +2409,7 @@ class HoytasApp(tk.Tk):
             self._auto_update_running = False
             self._auto_update_installing = False
             if not getattr(self, "_update_restart_pending", False):
-                self.after(15*60*1000, self.check_for_updates_silent)
+                self._schedule_daily_update()
         def apply_when_idle(version, path):
             if getattr(self, "_update_restart_pending", False):
                 path.unlink(missing_ok=True)
@@ -2444,10 +2444,31 @@ class HoytasApp(tk.Tk):
         threading.Thread(target=worker, name="HOYTAS-AutoUpdate", daemon=True).start()
         self.after(250, poll)
 
+    def _schedule_daily_update(self):
+        from hybrid_auto_update import next_daily_update_delay_ms
+        try:
+            delay = next_daily_update_delay_ms(USER_DATA_DIR)
+        except OSError as error:
+            self._log_update_error(error)
+            delay = 3600000
+        self.after(delay, self.check_for_updates_silent)
+
     def check_for_updates_silent(self):
         """Check automatically in the live profile; leave legacy installations unchanged."""
         if ISOLATED_PROFILE_DIR and getattr(self, "membership_client", None) is not None:
-            self._start_live_auto_update()
+            from hybrid_auto_update import claim_daily_update
+            if getattr(self, "_auto_update_running", False) or getattr(self, "_update_restart_pending", False):
+                return
+            try:
+                due = claim_daily_update(USER_DATA_DIR)
+            except OSError as error:
+                self._log_update_error(error)
+                self.after(3600000, self.check_for_updates_silent)
+                return
+            if due:
+                self._start_live_auto_update()
+            else:
+                self._schedule_daily_update()
             return
         results = queue.Queue()
         def worker():
