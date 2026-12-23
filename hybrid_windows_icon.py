@@ -42,10 +42,17 @@ def _app_id_property(store, *, read=False):
         if read:
             _check(_method(store,5,C.c_long,C.c_void_p,C.c_void_p)(store,C.byref(key),C.byref(prop)))
             return C.wstring_at(prop.value) if prop.vt==31 and prop.value else None
-        props=C.WinDLL("propsys")
-        init=props.InitPropVariantFromString
-        init.argtypes=[C.c_wchar_p,C.c_void_p];init.restype=C.c_long
-        _check(init(APP_ID,C.byref(prop)))
+        # InitPropVariantFromString is an inline SDK helper, not a DLL export.
+        # Allocate the VT_LPWSTR with COM's allocator; PropVariantClear frees it.
+        buffer=C.create_unicode_buffer(APP_ID)
+        ole.CoTaskMemAlloc.argtypes=[C.c_size_t]
+        ole.CoTaskMemAlloc.restype=C.c_void_p
+        address=ole.CoTaskMemAlloc(C.sizeof(buffer))
+        if not address:
+            raise MemoryError("Kısayol kimliği için bellek ayrılamadı")
+        prop.vt=31
+        prop.value=address
+        C.memmove(address,C.addressof(buffer),C.sizeof(buffer))
         _check(_method(store,6,C.c_long,C.c_void_p,C.c_void_p)(store,C.byref(key),C.byref(prop)))
         _check(_method(store,7,C.c_long)(store))
     finally:

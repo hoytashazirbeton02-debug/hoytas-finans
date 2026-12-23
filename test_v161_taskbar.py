@@ -22,11 +22,11 @@ class IconEncoding(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<I",p,offset)[0],40)
             self.assertEqual(struct.unpack_from("<i",p,offset+8)[0],(h or 256)*2)
             self.assertLessEqual(offset+size,len(p))
-        icon=Image.open(HERE/"HOYTAS.ico")
-        self.assertEqual(icon.ico.sizes(),{(s,s) for s in (16,24,32,48,64,128,256)})
-        for size in icon.ico.sizes():
-            alpha=icon.ico.getimage(size).convert("RGBA").getchannel("A")
-            self.assertEqual(alpha.getextrema(),(0,255))
+        with Image.open(HERE/"HOYTAS.ico") as icon:
+            self.assertEqual(icon.ico.sizes(),{(s,s) for s in (16,24,32,48,64,128,256)})
+            for size in icon.ico.sizes():
+                alpha=icon.ico.getimage(size).convert("RGBA").getchannel("A")
+                self.assertEqual(alpha.getextrema(),(0,255))
 
 @unittest.skipUnless(os.name=="nt","Windows only")
 class NativeWindows(unittest.TestCase):
