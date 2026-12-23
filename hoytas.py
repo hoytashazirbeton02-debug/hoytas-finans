@@ -4360,7 +4360,7 @@ class HoytasApp(tk.Tk):
         self.borc_total_label.pack(side="left")
         actions = ttk.Frame(self.borc_takip_tab); actions.pack(fill="x", pady=(2, 0))
         ttk.Button(actions, text="Cari Kartını Aç", command=self._open_selected_debt_cari).pack(side="left")
-        ttk.Button(actions, text="Açık Borç Listesi PDF", command=self._export_debt_list).pack(side="left")
+        ttk.Button(actions, text="Açık Borç Listesi PDF (Tümü)", command=self._export_debt_list).pack(side="left")
         if os.name == "nt":
             ttk.Button(actions, text="Yazdır", command=lambda: self._export_debt_list(print_dialog=True)).pack(side="left")
         ttk.Button(actions, text="Listeyi Yenile", command=self._refresh_from_button).pack(side="left")
@@ -7027,7 +7027,8 @@ class HoytasApp(tk.Tk):
         if tree is getattr(self, "borc_tree", None):
             shown = [row for row in rows if term in normalize_search_text(row[1])] if term else rows
             total = sum(Decimal(row[4].replace(",", "")) for row in shown)
-            self.borc_total_label.config(text=f"Toplam kalan borç: {invoice_money(total)} TL   |   Listelenen cari: {len(shown)}")
+            self.borc_total_label.config(text=f"Listelenen: {len(shown)} cari · Kalan borç: {invoice_money(total)} TL"
+                                            + (f"   |   Genel: {len(rows)} cari · {invoice_money(sum(Decimal(row[4].replace(',', '')) for row in rows))} TL" if term else ""))
         if tree is getattr(self, "mastarci_tree", None):
             volume, earned, paid = (sum(Decimal(row[index].replace(",", ".")) for row in shown)
                                     for index in (5, 7, 8))
