@@ -4322,7 +4322,7 @@ class HoytasApp(tk.Tk):
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
     def _export_detailed_debt_pdf(self, *, print_dialog=False):
-        """Print compact Excel-style customer blocks without changing ledger values."""
+        """Print selected customer group using compact Excel-style blocks."""
         try:
             from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
             groups = self._debt_report_snapshot()
