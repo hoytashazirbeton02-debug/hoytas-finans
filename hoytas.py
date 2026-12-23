@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 163
+APP_VERSION = 164
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1087,6 +1087,7 @@ def debt_list_rows(db):
 
 
 DEBT_REPORT_GROUPS = ("Firmalar", "Şahıslar", "Sınıflandırılacak")
+DEBT_REPORT_ALL = "Tüm Cariler"
 DEBT_REPORT_HEADERS = ("Cari / Beton cinsi / İşlem", "m³", "Birim fiyat (TL)", "Tutar (TL)")
 DEBT_CLASS_PATTERN = r"(?m)^\[Borç raporu: (Firma|Şahıs)\]\s*$"
 
@@ -1158,7 +1159,8 @@ def cheque_detail_for_movement(db, cid, kind, description, method, amount):
 def detailed_debt_report(db):
     """Read-only single-snapshot report. Ledger balance is authoritative, never inferred from sales."""
     result = {group: [] for group in DEBT_REPORT_GROUPS}
-    for cid, name, debt, credit, remaining, status in debt_list_rows(db):
+    base_rows = list(debt_list_rows(db))
+    for cid, name, debt, credit, remaining, status in base_rows:
         tax, notes = db.execute("SELECT vergi_no,notlar FROM cari WHERE id=?", (cid,)).fetchone()
         group = debt_customer_group(name, tax, notes)
         items = {}
@@ -1178,7 +1180,7 @@ def detailed_debt_report(db):
             pump += cents(p or 0)
             transport += cents(t or 0)
             recorded += cents(total or 0)
-            if not price and payment != "Tahsil Edildi":
+            if not price and str(payment or '').strip() != "Tahsil Edildi":
                 pending_qty += qty
         debt, credit = cents(debt), cents(credit)
         collected, pending, endorsed = customer_payment_breakdown(db, cid)
@@ -1202,14 +1204,30 @@ def detailed_debt_report(db):
                      ("Tahsilatı bekleyen çek",None,None,pending/100)])
         if endorsed:
             rows.append(("Ciro edilmiş çek",None,None,endorsed/100))
-        rows.append(("Kalan borç",None,None,max(debt-credit,0)/100))
+        remaining_cents = max(cents(remaining), 0)
+        rows.append(("Kalan borç",None,None,remaining_cents/100))
         # A prepaid customer can still have unpriced m³; never show their advance as debt.
         if credit > debt:
             rows.append(("Fazla Ödeme Bakiyesi",None,None,(credit-debt)/100))
-        result[group].append((cid, name, max(debt-credit,0), total_quantity, rows))
+        result[group].append((cid, name, remaining_cents, total_quantity, rows))
     for records in result.values():
         records.sort(key=lambda r: r[1].casefold())
+    validate_debt_report(base_rows, result)
     return result
+
+
+def validate_debt_report(base_rows, groups):
+    """Require an exact one-to-one match of source cari IDs and open balances."""
+    expected = {r[0]: max(cents(r[4]), 0) for r in base_rows}
+    records = [r for group in DEBT_REPORT_GROUPS for r in groups[group]]
+    actual = {r[0]: r[2] for r in records}
+    if len(expected) != len(base_rows) or len(actual) != len(records) or actual != expected:
+        raise ValueError("Borç dökümü kontrolü başarısız: cari sayısı veya kalan borç tutarı uyuşmuyor.")
+
+
+def debt_report_records(groups):
+    return [r for group in DEBT_REPORT_GROUPS for r in groups[group]]
+
 
 def debt_report_rows(records):
     remaining = sum(r[2] for r in records)
@@ -4174,8 +4192,8 @@ class HoytasApp(tk.Tk):
         if os.name == "nt":
             ttk.Button(bar,text="Yazdır",command=lambda:self._export_detailed_debt_pdf(print_dialog=True)).pack(side="right")
         filters=ttk.Frame(page); filters.pack(fill="x",pady=6)
-        self.debt_report_group=tk.StringVar(value="Firmalar")
-        for group in DEBT_REPORT_GROUPS:
+        self.debt_report_group=tk.StringVar(value=DEBT_REPORT_ALL)
+        for group in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
             ttk.Radiobutton(filters,text=group,value=group,variable=self.debt_report_group,
                             command=self.refresh_debt_report).pack(side="left",padx=5)
         ttk.Button(filters,text="Firma / Şahıs olarak sınıflandır",command=self._classify_debt_report_customer).pack(side="left",padx=7)
@@ -4197,7 +4215,7 @@ class HoytasApp(tk.Tk):
         tree.tag_configure("total",background="#DCEBDD",foreground="#174D30",font=("Segoe UI",10,"bold"))
         tree.bind("<Double-1>",lambda e:self._classify_debt_report_customer() if tree.identify_row(e.y) else None)
         tree._search_var.trace_add("write",lambda *_:self.refresh_debt_report())
-        ttk.Label(page,text="Fiyat bekleyen beton ayrıca gösterilir. Bilgi satırları borçtan tekrar düşülmez. Excel her alındığında güncel kayıtları kullanır.",
+        ttk.Label(page,text="Fiyat bekleyen beton ayrıca gösterilir. Bilgi satırları borçtan tekrar düşülmez. Excel ve PDF tüm carileri güncel kayıtlarla içerir; ekran filtresi çıktıyı daraltmaz.",
                   wraplength=900).pack(anchor="w",pady=6)
 
     def _debt_report_snapshot(self):
@@ -4210,7 +4228,8 @@ class HoytasApp(tk.Tk):
             return
         groups=self._debt_report_snapshot()
         group=self.debt_report_group.get()
-        records=groups[group]
+        all_records=debt_report_records(groups)
+        records=all_records if group == DEBT_REPORT_ALL else groups[group]
         tree=self.debt_report_tree
         term=normalize_search_text(tree._search_var.get())
         if term:
@@ -4228,8 +4247,16 @@ class HoytasApp(tk.Tk):
         tags={"total":"total"}
         self._debt_report_names={}
         from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
+        group_by_id={r[0]:g for g in DEBT_REPORT_GROUPS for r in groups[g]}
+        last_group=None
         for record in records:
             cid,name=record[:2]
+            current_group=group_by_id[cid]
+            if group == DEBT_REPORT_ALL and current_group != last_group:
+                key="group:"+current_group
+                rows.append((key,current_group,"","",""))
+                tags[key]="subtotal"
+                last_group=current_group
             for i,(style,row) in enumerate(debt_display_block(record)):
                 if style=="note":
                     continue
@@ -4246,7 +4273,11 @@ class HoytasApp(tk.Tk):
         tree._row_tags=tags
         tree._report_block_search=True
         self.fill_tree(tree,rows)
-        self.debt_report_summary.configure(text=f"{len(records)} cari · Kalan borç: {invoice_money(sum(r[2] for r in records)/100)} TL · Fiyat bekleyen: {format_m3(report_pending_quantity(records)).translate(str.maketrans(',.','.,'))} m³ · Sınıflandırılacak: {len(groups['Sınıflandırılacak'])} · Güncel: {datetime.now():%H:%M}")
+        self.debt_report_summary.configure(text=(
+            f"GENEL: {len(all_records)} cari · Kalan borç: {invoice_money(sum(r[2] for r in all_records)/100)} TL"
+            f" · Fiyat bekleyen: {format_m3(report_pending_quantity(all_records)).translate(str.maketrans(',.','.,'))} m³\n"
+            f"Firmalar: {len(groups['Firmalar'])}  |  Şahıslar: {len(groups['Şahıslar'])}  |  Sınıflandırılacak: {len(groups['Sınıflandırılacak'])}"
+            f"  |  Gösterilen: {len(records)} cari · {invoice_money(sum(r[2] for r in records)/100)} TL  |  Güncel: {datetime.now():%H:%M}"))
 
     def _classify_debt_report_customer(self):
         tree=self.debt_report_tree
@@ -4281,21 +4312,32 @@ class HoytasApp(tk.Tk):
                 latest=self._debt_report_snapshot()
                 if latest != groups:
                     wb=debt_report_workbook(latest,os.path.join(APP_DIR,"hoytas_logo.png"))
+                    if not self._preview_excel(wb,self):
+                        return
                 wb.save(path)
-                messagebox.showinfo("Excel kaydedildi","Güncel kayıtlarla oluşturuldu.\n"+os.path.abspath(path),parent=self)
+                messagebox.showinfo("Excel kaydedildi",f"{len(debt_report_records(latest))} cari · Tüm gruplar kaydedildi.\n"+os.path.abspath(path),parent=self)
         except Exception as exc:
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
     def _export_detailed_debt_pdf(self, *, print_dialog=False):
         try:
-            group=self.debt_report_group.get()
-            records=self._debt_report_snapshot()[group]
-            rows=[DEBT_REPORT_HEADERS]
-            for label,qty,price,amount in debt_report_rows(records):
-                rows.append((label,"" if qty is None else format_m3(qty).translate(str.maketrans(",.",".,")),
-                    invoice_money(price) if isinstance(price,(int,float)) else price or "",
-                    "" if amount is None else invoice_money(amount)))
-            self._preview_then_save_pdf("Güncel Borç Dökümü - "+group,rows=rows,print_dialog=print_dialog)
+            groups=self._debt_report_snapshot()
+            records=debt_report_records(groups)
+            rows=[("Cari / Beton cinsi / İşlem","m³","Birim fiyat (TL)","Tutar (TL)")]
+            from hybrid_debt_report_layout import report_pending_quantity
+            rows.append((f"GENEL TOPLAM · {len(records)} cari",
+                         format_m3(report_pending_quantity(records)).translate(str.maketrans(",.",".,")),
+                         "Fiyat bekleyen m³",invoice_money(sum(r[2] for r in records)/100)))
+            for group in DEBT_REPORT_GROUPS:
+                block=groups[group]
+                rows.append((f"{group} · {len(block)} cari","","",""))
+                for label,qty,price,amount in debt_report_rows(block):
+                    if label == "GENEL TOPLAM KALAN BORÇ":
+                        label = "Grup toplam kalan borç"
+                    rows.append((label,"" if qty is None else format_m3(qty).translate(str.maketrans(",.",".,")),
+                        invoice_money(price) if isinstance(price,(int,float,Decimal)) else price or "",
+                        "" if amount is None else invoice_money(amount)))
+            self._preview_then_save_pdf("Güncel Borç Dökümü - Tüm Cariler",rows=rows,print_dialog=print_dialog)
         except Exception as exc:
             messagebox.showerror("Borç dökümü PDF",str(exc),parent=self)
 
@@ -4330,14 +4372,16 @@ class HoytasApp(tk.Tk):
             self._open_selected_debt_cari()
 
     def _export_debt_list(self, *, print_dialog=False):
-        tree = self.borc_tree
-        rows = [tuple(tree.item(item, "values"))[1:] for item in tree.get_children()]
-        if not rows:
+        with connect() as db:
+            db.execute("BEGIN")
+            records = list(debt_list_rows(db))
+        if not records:
             return messagebox.showinfo("Borç Takip", "Listede döküm alınacak kayıt yok.", parent=self)
-        amounts = [sum(Decimal(row[index].replace(",", "")) for row in rows) for index in (1, 2, 3)]
-        headings = tuple(tree.heading(column, "text") for column in tree["displaycolumns"])
-        summary = ("TOPLAM", *(invoice_money(amount) for amount in amounts), f"{len(rows)} cari")
-        formatted = [(row[0], *(invoice_money(Decimal(row[index].replace(",", ""))) for index in (1,2,3)), row[4]) for row in rows]
+        amounts = [sum(cents(r[index]) for r in records)/100 for index in (2,3,4)]
+        headings = ("Cari Ünvanı", "Toplam Borç (TL)", "Ödeme / Mahsup (TL)", "Kalan Borç (TL)", "Durum")
+        summary = ("TOPLAM", *(invoice_money(amount) for amount in amounts), f"{len(records)} cari")
+        formatted = [(name, invoice_money(debt), invoice_money(credit), invoice_money(remaining), status)
+                     for cid,name,debt,credit,remaining,status in records]
         try:
             self._preview_then_save_pdf("Açık Borç Listesi", rows=[headings, *formatted, summary],
                                         print_dialog=print_dialog)
@@ -7696,7 +7740,7 @@ class HoytasApp(tk.Tk):
                 ]))
         if report_type.startswith("Güncel Borç Dökümü - "):
             for idx, row in enumerate(rows[1:],1):
-                if row[0] in ("Kalan borç","GENEL TOPLAM KALAN BORÇ"):
+                if row[0] in ("Kalan borç","GENEL TOPLAM KALAN BORÇ","Grup toplam kalan borç") or str(row[0]).startswith("GENEL TOPLAM ·"):
                     table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DCEBDD"))]))
                 elif not any(row[1:]) and row[0] and not row[0].startswith("Bu grupta"):
                     table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DCEBDD")),("SPAN",(0,idx),(-1,idx))]))

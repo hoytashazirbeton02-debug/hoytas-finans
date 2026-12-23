@@ -39,7 +39,9 @@ class DebtLayout(unittest.TestCase):
             sheet=wb["Firmalar"]
             self.assertEqual(sheet["D4"].value,32000)
             self.assertEqual(sheet["D5"].value,0)
-            self.assertEqual(wb.sheetnames,["Firmalar","Şahıslar"])
+            self.assertEqual(wb.sheetnames,["Genel Özet","Firmalar","Şahıslar","Sınıflandırılacak"])
+            self.assertEqual(wb["Genel Özet"]["B10"].value,1)
+            self.assertEqual(wb["Genel Özet"]["D10"].value,32000)
             self.assertTrue(any(r[0]=="C25" and r[2]==3500 and r[3]==7000 for r in sheet.values))
             self.assertTrue(any(r[0]=="Kalan borç" and r[3]==32000 for r in sheet.values))
             self.assertFalse(any(r[2]=="Fiyat girilmemiş" for r in sheet.values))

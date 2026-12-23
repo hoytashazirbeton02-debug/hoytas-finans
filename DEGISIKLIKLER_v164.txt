@@ -1,0 +1,6 @@
+HOYTAŞ v164
+- Borç Takibi, Güncel Borç Dökümü, Excel ve PDF aynı cari ve bakiye kaynağını kullanır.
+- Tüm Cariler varsayılan görünüm; firma, şahıs ve sınıflandırılacak gruplar ayrı.
+- Excel Genel Özet ve tüm cari dizini; PDF tüm grupları içerir, ekran aramasından bağımsızdır.
+- Kayıt/bakiye eşleşmesi otomatik doğrulanır; fiyat bekleyen cariler korunur.
+- Muhasebe verisi ve şeması değiştirilmez.

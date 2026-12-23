@@ -71,12 +71,22 @@ def verify():
         wb=h.debt_report_workbook(data, str(Path(tmp)/"no_logo.png"))
         wb.save(path)
         loaded=load_workbook(path)
-        assert loaded.sheetnames==list(h.DEBT_REPORT_GROUPS)
+        assert loaded.sheetnames==["Genel Özet", *h.DEBT_REPORT_GROUPS]
+        assert loaded["Genel Özet"]["B10"].value==4
+        assert loaded["Genel Özet"]["D10"].value==38680
+        assert {r[0] for r in loaded["Genel Özet"].iter_rows(min_row=12, values_only=True)}=={"Hika","İbrahim Tepedibi","Mavi","Test Yapı"}
         assert loaded["Firmalar"]["D4"].value==38080
         assert loaded["Firmalar"].page_setup.fitToHeight==0
         assert all(x.data_type!="f" for row in loaded["Firmalar"] for x in row)
         loaded.close()
         assert wb["Firmalar"].max_row>10
+        captured=[]
+        fake=SimpleNamespace(_debt_report_snapshot=lambda:data, _preview_then_save_pdf=lambda title, **kw: captured.append((title,kw["rows"])))
+        h.HoytasApp._export_detailed_debt_pdf(fake)
+        assert "Tüm Cariler" in captured[0][0]
+        assert "4 cari" in captured[0][1][1][0]
+        assert all(any(row[0]==name for row in captured[0][1]) for name in ("Hika","İbrahim Tepedibi","Mavi","Test Yapı"))
+        assert len(h.debt_report_records(data))==4
         pdf=Path(tmp)/"report.pdf"
         rows=[h.DEBT_REPORT_HEADERS]+[tuple("" if x is None else str(x) for x in row) for row in h.debt_report_rows(data["Firmalar"])]
         h.HoytasApp.generate_pdf(SimpleNamespace(),"Güncel Borç Dökümü - Firmalar",str(pdf),display_rows=rows)

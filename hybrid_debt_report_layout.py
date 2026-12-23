@@ -76,9 +76,8 @@ def build_debt_workbook(groups, logo_path):
     wb = Workbook()
     wb.remove(wb.active)
     wb._hoytas_debt_report = True
-    for group, records in groups.items():
-        if group == "Sınıflandırılacak" and not records:
-            continue
+    all_records = [r for records in groups.values() for r in records]
+    for group, records in [("Genel Özet", all_records), *groups.items()]:
         sheet = wb.create_sheet(group)
         sheet.sheet_view.showGridLines = False
         # A4 fixed-width print area; explicit row breaks rather than a fit-to-page
@@ -134,8 +133,20 @@ def build_debt_workbook(groups, logo_path):
         add("subtitle",(f"Güncel kayıtlar: {datetime.now():%d.%m.%Y %H:%M}   •   Beton cinsi ve birim fiyata göre",None,None,None))
         add("subtitle",("Bilgi satırları borçtan ikinci kez düşülmez. Fiyatı girilmemiş satışlar ayrıca gösterilir.",None,None,None))
         total = sum((record[3] for record in records),Decimal(0))
-        add("summary",("TOPLAM KALAN BORÇ (TL)",None,None,sum(record[2] for record in records)/100))
+        add("summary",(f"TOPLAM KALAN BORÇ · {len(records)} cari",None,None,sum(record[2] for record in records)/100))
         add("summary2",("Toplam beton (m³)",float(total),"Fiyat bekleyen (m³)",float(report_pending_quantity(records))))
+        if group == "Genel Özet":
+            add("header",("Cari grubu","Cari sayısı","Fiyat bekleyen m³","Kalan borç (TL)"))
+            for name, block in groups.items():
+                add("normal",(name,len(block),float(report_pending_quantity(block)),sum(r[2] for r in block)/100))
+            add("summary",("GENEL TOPLAM",len(all_records),float(report_pending_quantity(all_records)),sum(r[2] for r in all_records)/100))
+            # An index of every record makes the workbook's completeness easy to audit.
+            add("header",("Cari ünvanı","", "Cari grubu","Kalan borç (TL)"))
+            for name, block in groups.items():
+                for record in block:
+                    add("normal",(record[1],None,name,record[2]/100))
+            sheet.print_area=f"A1:D{sheet.max_row}"
+            continue
         # Conservative 760pt body height includes repeated 72pt header.
         repeat = heights["title"]+2*heights["subtitle"]
         used = repeat+heights["summary"]+heights["summary2"]
