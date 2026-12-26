@@ -1698,6 +1698,27 @@ class HoytasApp(tk.Tk):
         cleaned = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in str(value)).strip()
         return (cleaned[:60] or "Cari")
 
+    def _export_success(self, kind):
+        """Kayıt başarılıysa kısa süre görünen, işlemi engellemeyen bildirim."""
+        try:
+            old = getattr(self, "_export_notice", None)
+            if old and old.winfo_exists():
+                old.destroy()
+            notice = tk.Toplevel(self)
+            self._export_notice = notice
+            notice.overrideredirect(True)
+            notice.configure(bg="#24583D")
+            ttk.Label(notice, text=f"✓ {kind} başarıyla kaydedildi",
+                      foreground="white", background="#24583D",
+                      font=("Segoe UI", 11, "bold"), padding=(18, 12)).pack()
+            notice.update_idletasks()
+            x = self.winfo_rootx() + max(0, (self.winfo_width() - notice.winfo_width()) // 2)
+            y = self.winfo_rooty() + max(0, self.winfo_height() - notice.winfo_height() - 65)
+            notice.geometry(f"+{x}+{y}")
+            notice.after(2500, lambda: notice.destroy() if notice.winfo_exists() else None)
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _preview_then_save_pdf(self, report_type, final_path=None, cari_id=None):
         """Önce tek önizleme göster; kullanıcı onaylarsa bir kez hedef dosyayı seçtirip kaydet."""
         preview_path = None
@@ -1714,8 +1735,6 @@ class HoytasApp(tk.Tk):
             except RuntimeError as exc:
                 messagebox.showerror("PDF önizlemesi açılamadı", f"PDF kaydedilmedi. Önce Adobe Acrobat/Reader ile önizleme açılmalıdır.\n\n{exc}", parent=self)
                 return False
-            if not messagebox.askyesno("PDF Kaydetme Onayı", f"{report_type} önizlemesi {viewer} ile açıldı.\n\nPDF'yi kaydetmek istiyor musunuz?", parent=self):
-                return False
             if not final_path:
                 initial = "HOYTAS_" + report_type.replace(" ", "_").replace("/", "_") + "_" + datetime.now().strftime("%Y%m%d") + ".pdf"
                 final_path = filedialog.asksaveasfilename(parent=self, title="PDF dosyasını kaydet", defaultextension=".pdf", filetypes=[("PDF dosyası", "*.pdf")], initialfile=initial)
@@ -1729,6 +1748,7 @@ class HoytasApp(tk.Tk):
                 try: os.remove(final_path)
                 except OSError: pass
                 raise RuntimeError("Kaydedilen PDF doğrulamadan geçmedi; hatalı dosya kaldırıldı.")
+            self._export_success("PDF")
             return True
         finally:
             if preview_path and os.path.exists(preview_path):
@@ -1906,7 +1926,7 @@ class HoytasApp(tk.Tk):
             check.close()
             with open(path, "rb") as stream:
                 if stream.read(2) != b"PK": raise RuntimeError("Dosya geçerli XLSX biçiminde değil.")
-            messagebox.showinfo("Excel hazır", f"Cari ekstresi Excel olarak kaydedildi ve doğrulandı:\n{path}", parent=self)
+            self._export_success("Excel")
         except ImportError:
             messagebox.showerror("Eksik bileşen", "Excel oluşturmak için openpyxl paketini kurun veya kurulum.bat dosyasını çalıştırın.", parent=self)
         except Exception as exc:
@@ -3523,7 +3543,7 @@ class HoytasApp(tk.Tk):
             with open(path, "rb") as xlsx_file:
                 if xlsx_file.read(2) != b"PK":
                     raise RuntimeError("Dosya geçerli bir XLSX/ZIP dosyası değil.")
-            messagebox.showinfo("Excel hazır", f"Excel raporu oluşturuldu ve doğrulandı:\n{path}")
+            self._export_success("Excel")
         except ImportError:
             messagebox.showerror("Eksik bileşen", "Excel çıktısı için requirements.txt içindeki paketleri kurun veya kurulum.bat dosyasını yeniden çalıştırın.")
         except Exception as e:
