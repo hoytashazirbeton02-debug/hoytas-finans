@@ -1,0 +1,9 @@
+HOYTAŞ v173 — Beton Satışı ve Cari Borç Tahsilatı
+
+Yeni tam ekran, kaydırılabilir, iki sütunlu işlem formları.
+Beton satışında mevcut ve beklenen cari bakiye, satış toplamı ve son satış gösterilir.
+Tahsilatta kalan borç veya fazla ödeme, tam borcu doldurma, açık fatura sınırı ve son hareketler gösterilir.
+Nakit, havale/EFT ve çek alanları ödeme türüne göre görünür.
+Açıklamalar çok satırlı; varsayılan tarih ve klavye erişimi eklendi.
+Mevcut kaydetme, makbuz, cari, kasa, banka, çek ve senkronizasyon muhasebe kodu korunmuştur.
+Veri tabanı şeması değiştirilmedi. Yeni regresyon testi ve Windows UI kontrolü eklendi.
