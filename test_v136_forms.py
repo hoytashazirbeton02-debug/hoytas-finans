@@ -20,7 +20,7 @@ def verify():
     errors = []
     def interact():
         window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
-        body = window.winfo_children()[0]
+        body = window._form_body
         try:
             day = next(child for child in body.winfo_children() if isinstance(child, h.DateEntry))
             buyer = next(child for child in body.winfo_children() if isinstance(child, ttk.Combobox))
@@ -56,7 +56,7 @@ def verify():
             payment.current(0)
             payment.event_generate("<<ComboboxSelected>>")
             assert not due.winfo_manager()
-            buttons = body.winfo_children()[-1]
+            buttons = window._form_actions
             buttons.winfo_children()[0].invoke()
         except Exception as error:
             errors.append(error)
