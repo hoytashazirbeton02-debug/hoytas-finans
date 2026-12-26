@@ -27,6 +27,7 @@ import time
 from xml.sax.saxutils import escape
 
 from hybrid_branding import set_brand_logo, set_app_window_icon, set_app_identity
+from edm_import import STATUS as EDM_STATUS, parse_pdf as parse_edm_pdf, choices as edm_choices, archive as archive_edm, original_pdf as original_edm_pdf
 from invoice_matching import (GIB_TEBLIG, WITHHOLDING_LABELS, cents, concrete_invoice_lines, invoice_quote,
                               post_invoice, record_is_posted, selected_sales, stored_details,
                               customer_invoice_totals, sales_in_period, uninvoiced_sales,
@@ -40,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 176
+APP_VERSION = 177
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -60,7 +61,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -2076,6 +2077,7 @@ class HoytasApp(tk.Tk):
         bar=ttk.Frame(self.fatura_tab); bar.pack(fill="x")
         ttk.Label(bar,text="Fatura / Belge Taslakları",font=("Segoe UI",16,"bold")).pack(side="left")
         ttk.Button(bar,text="Yeni Fatura Taslağı",command=self.add_fatura).pack(side="right")
+        ttk.Button(bar,text="EDM PDF Yükle",command=self.import_edm_invoice).pack(side="right", padx=6)
         ttk.Button(bar, text="Fatura Türleri ve Mevzuat", command=self.show_invoice_tax_options).pack(side="right", padx=6)
         ttk.Label(self.fatura_tab, text="Satış taslakları cari karta bağlıdır. Önizleme ve cari kontrolü yerel olarak yapılır.",
                   foreground="#7a4b00", wraplength=900).pack(anchor="w", pady=(8, 0))
@@ -2084,7 +2086,7 @@ class HoytasApp(tk.Tk):
         self.fatura_tree=self._tree(self.fatura_tab,("id","tarih","cari","belge","miktar","ara","kdv","toplam","tevkifat","net","odenen","kalan","durum","aciklama"),("ID","Tarih","Cari","Belge No","m³","Ara Toplam TL","KDV TL","Genel Toplam TL","Tevkifat TL","Net TL","Tahsil TL","Kalan TL","Durum","Açıklama"),(45,100,200,120,70,120,100,120,110,110,110,110,125,250))
         ttk.Button(row, text="Cari Kontrolü",
                    command=lambda: self.selected_invoice_document(self.fatura_tree, review=True)).pack(side="left", padx=(0, 8))
-        ttk.Button(row, text="Taslak PDF", command=lambda: self.selected_invoice_document(self.fatura_tree)).pack(side="left", padx=(0, 8))
+        ttk.Button(row, text="Fatura PDF", command=lambda: self.selected_invoice_document(self.fatura_tree)).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="Belge Bilgileri", command=lambda: self.selected_invoice_document(self.fatura_tree, edit=True)).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="Taslağı Düzenle", command=lambda: self.edit_selected(self.fatura_tree, "fatura")).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="Tahsilat Al", command=self.tahsilat_fatura).pack(side="left")
@@ -3530,7 +3532,7 @@ class HoytasApp(tk.Tk):
             selection = invoice_tree.selection()
             if selection and invoice_tree.set(selection[0], "tur") == "Satış":
                 invoice_documents.pack(side="left", padx=(0, 8))
-                if (invoice_tree.set(selection[0], "durum") != "İptal edildi"
+                if (invoice_tree.set(selection[0], "durum") not in ("İptal edildi", EDM_STATUS)
                         and safe_float(invoice_tree.set(selection[0], "kalan")) > 0.005):
                     collect_invoice.pack(side="left")
                     return
@@ -5847,8 +5849,8 @@ class HoytasApp(tk.Tk):
                 "Tahsilat yoksa eşleştirme işlemini İşlem Geri Al ile geri alabilirsiniz.", parent=self)
         if table == "fatura":
             with connect() as check_c:
-                invoice = check_c.execute("SELECT odenen,tevkifat_oran FROM fatura WHERE id=?", (rid,)).fetchone()
-            if invoice and (invoice[0] > 0.005 or invoice[1] > 0.005):
+                invoice = check_c.execute("SELECT odenen,tevkifat_oran,durum FROM fatura WHERE id=?", (rid,)).fetchone()
+            if invoice and (invoice[0] > 0.005 or invoice[1] > 0.005 or invoice[2] == EDM_STATUS):
                 return messagebox.showinfo("Fatura koruması",
                     "Tahsilat yapılmış veya tevkifatlı faturalar bu genel düzenleme ekranından değiştirilemez. "
                     "Finansal hesapları korumak için düzeltme işlemi ayrı bir fatura revizyonuyla yapılmalıdır.",parent=self)
@@ -6370,6 +6372,38 @@ class HoytasApp(tk.Tk):
         with connect() as c: c.insert_shared("INSERT INTO santiye(ad,adres,yetkili,telefon,notlar) VALUES(?,?,?,?,?)",(d["ad"],d["adres"],d["yetkili"],d["telefon"],d["notlar"]))
         self._refresh_selected_module()
 
+    def import_edm_invoice(self):
+        path = filedialog.askopenfilename(parent=self, title="EDM satış faturası", filetypes=[("PDF", "*.pdf")])
+        if not path:
+            return
+        try:
+            with open(path, "rb") as source:
+                raw = source.read(500001)
+            data = parse_edm_pdf(raw)
+            with connect() as db:
+                options = edm_choices(db, data)
+            if not options:
+                raise ValueError("Alıcı vergi numarasına uygun kayıtlı cari yok. Cari değişikliği yapılmadı.")
+            labels = {f"{i} - {name} ({vkn or 'VKN kayıtsız'})": i for i, name, vkn in options}
+            initial = {"cari": next(iter(labels))} if len(labels) == 1 else {}
+            summary = (f"{data['number']} | {data['name']} | VKN {data['recipient']} | "
+                       f"Ödenecek: {invoice_money(float(data['net']))} TL")
+            selected = self.prompt("EDM Fatura Arşivi", [
+                ("cari", summary + " · Cari seç (borç değişmez)", "combo_search", list(labels))
+            ], initial)
+            if not selected or selected.get("cari") not in labels:
+                return
+            if not messagebox.askyesno("EDM PDF Arşivle", summary +
+                    "\n\nOrijinal PDF seçilen cariye kaydedilecek. Cari borç, satış ve tahsilat değişmeyecek. Onaylıyor musunuz?", parent=self):
+                return
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                archive_edm(db, labels[selected["cari"]], data, raw)
+            self._refresh_selected_module()
+            messagebox.showinfo("EDM Fatura", "Fatura arşivlendi. Cari bakiyesi değişmedi.", parent=self)
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, sqlite3.Error) as exc:
+            messagebox.showerror("EDM PDF yüklenemedi", str(exc), parent=self)
+
     def selected_invoice_document(self, tree, *, edit=False, review=False):
         selection = tree.selection()
         if not selection:
@@ -6378,6 +6412,24 @@ class HoytasApp(tk.Tk):
         if tree["columns"][1] == "tur" and values[1] != "Satış":
             return messagebox.showinfo("Satış taslağı", "Bu işlem için bir satış faturası taslağı seçin.", parent=tree)
         invoice_id = int(values[0])
+        with connect() as db:
+            edm_row = db.execute("SELECT belge_no,belge_bilgileri,durum FROM fatura WHERE id=?", (invoice_id,)).fetchone()
+        if edm_row and edm_row[2] == EDM_STATUS:
+            if edit:
+                return messagebox.showinfo("EDM Arşiv", "Orijinal EDM belgesi düzenlenemez.", parent=tree)
+            if not review:
+                try:
+                    raw = original_edm_pdf(edm_row[1])
+                    if raw is None:
+                        raise ValueError("Orijinal PDF bulunamadı.")
+                    path = filedialog.asksaveasfilename(parent=tree, defaultextension=".pdf",
+                        initialfile=edm_row[0] + ".pdf", filetypes=[("PDF", "*.pdf")])
+                    if path:
+                        with open(path, "wb") as target:
+                            target.write(raw)
+                    return
+                except (OSError, ValueError, KeyError) as exc:
+                    return messagebox.showerror("EDM PDF", str(exc), parent=tree)
         if review:
             return self._review_invoice_customer(invoice_id, tree)
         if not edit:
@@ -6476,7 +6528,7 @@ class HoytasApp(tk.Tk):
         with connect() as db:
             available = uninvoiced_sales(db, customer)
             invoices = db.execute("""SELECT id,belge_no,tahsil_edilecek,belge_bilgileri FROM fatura
-                WHERE cari_id=? AND durum<>'İptal edildi' ORDER BY tarih,id""", (customer,)).fetchall()
+                WHERE cari_id=? AND durum NOT IN ('İptal edildi','EDM Arşiv') ORDER BY tarih,id""", (customer,)).fetchall()
         if not available:
             return messagebox.showinfo("Satış bulunamadı", "Bu caride eşleştirilebilir beton satışı yok.", parent=self)
         window = workspace_window(self)
@@ -6764,7 +6816,7 @@ class HoytasApp(tk.Tk):
     def _collect_sales_invoice(self, invoice_id):
         with connect() as db:
             customer = db.execute("""SELECT c.id,c.unvan FROM fatura f JOIN cari c ON c.id=f.cari_id
-                WHERE f.id=? AND f.durum<>'İptal edildi' AND f.tahsil_edilecek-f.odenen>0.005""", (invoice_id,)).fetchone()
+                WHERE f.id=? AND f.durum NOT IN ('İptal edildi','EDM Arşiv') AND f.tahsil_edilecek-f.odenen>0.005""", (invoice_id,)).fetchone()
         if not customer:
             return messagebox.showinfo("Tahsilat", "Bu faturanın açık tahsilatı bulunmuyor.", parent=self)
         payment_id = self.cari_tahsilat(customer, invoice_id=invoice_id)
@@ -6782,7 +6834,7 @@ class HoytasApp(tk.Tk):
         cari_id, cari_unvan = cari_context
         with connect() as c:
             open_invoices = c.execute("""SELECT id, COALESCE(belge_no,''), tahsil_edilecek-odenen
-                FROM fatura WHERE cari_id=? AND durum<>'İptal edildi' AND tahsil_edilecek-odenen>0.005
+                FROM fatura WHERE cari_id=? AND durum NOT IN ('İptal edildi','EDM Arşiv') AND tahsil_edilecek-odenen>0.005
                 ORDER BY tarih,id""", (cari_id,)).fetchall()
         invoice_options = [f"{fid} - {belge} (Kalan {kalan:.2f} TL)"
                            for fid, belge, kalan in open_invoices if invoice_id is None or fid == invoice_id]
@@ -6818,7 +6870,7 @@ class HoytasApp(tk.Tk):
         with connect() as c:
             if fatura_id is not None:
                 updated = c.execute("""UPDATE fatura SET odenen=odenen+?
-                    WHERE id=? AND cari_id=? AND durum<>'İptal edildi'
+                    WHERE id=? AND cari_id=? AND durum NOT IN ('İptal edildi','EDM Arşiv')
                       AND ? <= ROUND(tahsil_edilecek-odenen, 2)+0.005
                       AND ? <= COALESCE((SELECT ROUND(bakiye,2) FROM cari_bakiye WHERE cari_id=?),0)+0.005""",
                     (tutar, fatura_id, cari_id, tutar, tutar, cari_id))
@@ -7311,7 +7363,7 @@ class HoytasApp(tk.Tk):
                 printf('%.2f',f.ara_toplam),printf('%.2f',f.kdv_tutar),printf('%.2f',f.genel_toplam),
                 printf('%.2f',f.tevkifat_tutar),printf('%.2f',f.tahsil_edilecek),
                 printf('%.2f',f.odenen),printf('%.2f',f.tahsil_edilecek-f.odenen),
-                CASE WHEN f.tahsil_edilecek-f.odenen<=0.005 THEN 'Tahsil edildi'
+                CASE WHEN f.durum='EDM Arşiv' THEN 'EDM Arşiv' WHEN f.tahsil_edilecek-f.odenen<=0.005 THEN 'Tahsil edildi'
                      WHEN f.odenen>0 THEN 'Kısmi tahsilat' ELSE 'Tahsil edilmedi' END,COALESCE(f.aciklama,'')
                 FROM fatura f LEFT JOIN cari c ON c.id=f.cari_id ORDER BY f.tarih ASC,f.id ASC""").fetchall())
         if page is None or page == str(self.gelen_fatura_tab):
