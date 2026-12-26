@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178, release-v179, release-v180, release-v181, release-v182, release-v183]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178, release-v179, release-v180, release-v181, release-v182, release-v183, feature/v184-export-notifications]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
