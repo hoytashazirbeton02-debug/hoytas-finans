@@ -2,7 +2,7 @@ name: v176 full regression (no publish)
 on:
   push:
     branches: [preview-v176]
-    paths: ['.github/workflows/full-regression-v176.yml']
+    paths: ['.github/workflows/full-regression-v176.yml', 'hoytas.py']
 permissions:
   contents: read
 jobs:

@@ -5793,8 +5793,10 @@ class HoytasApp(tk.Tk):
         win.bind("<Return>", lambda _e: save())
         win.bind("<Control-Return>", lambda _e: save())
         win.bind("<Escape>", lambda _e: win.destroy())
-        ttk.Button(btns, text="İptal", command=win.destroy).pack(side="right", padx=(4, 0))
-        ttk.Button(btns, text="Kaydet", command=save).pack(side="right", padx=4)
+        save_button = ttk.Button(btns, text="Kaydet", command=save)
+        cancel_button = ttk.Button(btns, text="İptal", command=win.destroy)
+        cancel_button.pack(side="right", padx=(4, 0))
+        save_button.pack(side="right", padx=4)
         ttk.Label(btns, text=title, font=("Segoe UI", 11, "bold")).pack(side="left", padx=14)
         self.wait_window(win)
         if previous_grab is not None and previous_grab.winfo_exists():
