@@ -1,0 +1,6 @@
+HOYTAS v177 - GELISTIRME ADAYI (canli yayin yok)
+- Fatura taslaginda canli KDV, tevkifat, net toplam ve beton kalemleri ozeti.
+- EDM satis faturasi UBL XML onizleme ve tekil VKN/TCKN cari eslesmesi.
+- ETTN/belge no tekrar kontrolu; aktarimda cari bakiyesi degismez.
+- Onayli satis veya manuel borc eslesmesinde yalnizca cari farki islenir.
+- Ilk asama: TRY SATIS/TEVKIFAT; gercek EDM ornegi ve iki bilgisayar senkron testleri gerekli.
