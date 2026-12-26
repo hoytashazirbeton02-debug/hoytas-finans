@@ -131,6 +131,8 @@ class MembershipHTTP:
             if result is None:
                 return 409, {"code": "baseline_unavailable"}
             return 200, result
+        except RequestError as error:
+            return error.status, {"code": "invalid_request"}
         except PermissionError:
             return 403, {"code": "access_denied"}
         except (ValueError, TypeError, KeyError):

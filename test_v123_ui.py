@@ -63,8 +63,12 @@ def verify(scale, width):
             app._export_debt_list(print_dialog=True)
             assert saved == preview.call_args.kwargs["rows"]
             assert preview.call_args.kwargs["print_dialog"] is True
-            assert {row[0] for row in saved[1:-1]} == {"Örnek İnşaat", "Deneme Beton"}
-            assert saved[-1][3:] == ("300,00", "2 cari")
+            assert {row[0] for row in saved[1:-1]} == {"Örnek İnşaat"}
+            assert saved[-1][3:] == ("100,00", "1 cari")
+            app._export_debt_list(all_records=True)
+            all_rows = preview.call_args.kwargs["rows"]
+            assert {row[0] for row in all_rows[1:-1]} == {"Örnek İnşaat", "Deneme Beton"}
+            assert all_rows[-1][3:] == ("300,00", "2 cari")
         tree._search_var.set("")
         assert len(tree.get_children()) == 2
         close = app.module_controls[str(app.borc_takip_tab)][2]

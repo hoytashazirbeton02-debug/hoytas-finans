@@ -8,6 +8,7 @@ from uuid import UUID
 
 from hybrid_inbound import TRACKED_TABLES
 from hybrid_postgres_relay import PostgresRelay
+from hybrid_request_error import RequestError
 
 MAX_BATCH_BYTES = 256 * 1024
 
@@ -46,6 +47,27 @@ def handler_for(relay, token, membership=None):
     expected = f"Bearer {token}".encode()
 
     class Handler(BaseHTTPRequestHandler):
+        def read_json(self, limit):
+            # Membership routes and enrollment share bounded, strict body parsing.
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or self.headers.get("Transfer-Encoding"):
+                raise RequestError(400)
+            try:
+                size = int(lengths[0])
+            except (TypeError, ValueError):
+                raise RequestError(400) from None
+            if size <= 0:
+                raise RequestError(400)
+            if size > limit:
+                raise RequestError(413)
+            try:
+                body = self.rfile.read(size)
+                if len(body) != size:
+                    raise RequestError(400)
+                return json.loads(body.decode("utf-8"))
+            except (ValueError, UnicodeError, OSError):
+                raise RequestError(400) from None
+
         def do_GET(self):
             self.handle_exchange(False)
 

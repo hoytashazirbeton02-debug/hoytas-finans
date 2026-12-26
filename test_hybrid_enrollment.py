@@ -2,6 +2,10 @@
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 import os
+from io import BytesIO
+from email.message import Message
+from types import SimpleNamespace
+from hybrid_request_error import RequestError
 from pathlib import Path
 from threading import Thread
 from tempfile import TemporaryDirectory
@@ -33,6 +37,23 @@ def serve(relay, memberships, invitation, enrollment, setup):
         finally:
             server.shutdown()
             worker.join()
+
+
+class MembershipRequestBodyTest(unittest.TestCase):
+    def test_bounded_json_reads(self):
+        handler = handler_for(None, "r" * 43)
+        def request(body, *lengths):
+            headers = Message()
+            for length in lengths:
+                headers.add_header("Content-Length", str(length))
+            return SimpleNamespace(headers=headers, rfile=BytesIO(body))
+        self.assertEqual(handler.read_json(request(b'{"ok":true}', 11), 64), {"ok": True})
+        for body, lengths, status in ((b"", (), 400), (b"", (500,), 413),
+                                       (b"{}", (2, 2), 400), (b"{", (2,), 400),
+                                       (b"not-json", (8,), 400)):
+            with self.subTest(lengths=lengths), self.assertRaises(RequestError) as error:
+                handler.read_json(request(body, *lengths), 64)
+            self.assertEqual(error.exception.status, status)
 
 
 @unittest.skipUnless(os.environ.get("HOYTAS_TEST_POSTGRES_DSN"), "Isolated PostgreSQL required")

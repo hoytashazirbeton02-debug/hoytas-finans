@@ -55,6 +55,20 @@ class ScopeTests(unittest.TestCase):
         self.assertNotIn("Örnek Ltd",[r[0] for r in output[0][1]])
         self.assertNotIn("İbrahim Örnek",[r[0] for r in output[0][1]])
 
+    def test_simple_debt_list_visible_and_all(self):
+        rows=[(1,"Örnek İnşaat",100,0,100,"Açık"),(2,"Deneme Beton",200,0,200,"Açık")]
+        output=[]
+        fake=SimpleNamespace(borc_tree=SimpleNamespace(_search_var=SimpleNamespace(get=lambda:"ornek")),
+            _preview_then_save_pdf=lambda title,**kw:output.append(kw["rows"]))
+        with TemporaryDirectory() as tmp, patch.object(h,"DB_PATH",str(Path(tmp)/"test.db")), \
+             patch.object(h,"debt_list_rows",return_value=rows):
+            h.HoytasApp._export_debt_list(fake)
+            h.HoytasApp._export_debt_list(fake,all_records=True)
+        self.assertEqual([r[0] for r in output[0][1:-1]],["Örnek İnşaat"])
+        self.assertEqual(output[0][-1][3:],("100,00","1 cari"))
+        self.assertEqual({r[0] for r in output[1][1:-1]},{"Örnek İnşaat","Deneme Beton"})
+        self.assertEqual(output[1][-1][3:],("300,00","2 cari"))
+
     def test_empty_group_workbook(self):
         wb=h.debt_report_workbook(h.scoped_debt_report(self.groups,"Sınıflandırılacak"),"")
         self.assertEqual(wb.active.title,"Sınıflandırılacak")
