@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 172
+APP_VERSION = 173
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -60,7 +60,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -5636,6 +5636,12 @@ class HoytasApp(tk.Tk):
 
     def prompt(self, title, fields, initial=None):
         initial = initial or {}
+        field_keys = {key for key, *_ in fields}
+        if ((title == "Yeni Beton Satışı" and {"cari", "m3", "fiyat"} <= field_keys)
+                or (title.startswith("Cari Tahsilat - ") and "_cari_id" in initial)):
+            from hybrid_transaction_forms import show_transaction_form
+            return show_transaction_form(self, title, fields, initial, sys.modules[__name__],
+                                         sale=title == "Yeni Beton Satışı")
         win = workspace_window(self); win.title(title); win.transient(self); win.grab_set()
         entries = {}
         withholding_widgets = None
@@ -6785,7 +6791,8 @@ class HoytasApp(tk.Tk):
             ("banka", "Banka adı (banka/çek için)", "entry", None),
             ("cek_no", "Çek numarası (çek ise)", "entry", None),
             ("vade", "Çek vadesi GG.AA.YYYY (çek ise)", "entry", None),
-            ("aciklama", "Açıklama", "entry", None)])
+            ("aciklama", "Açıklama", "entry", None)],
+            {"_cari_id": cari_id, "_cari_name": cari_unvan})
         if not d: return
         try:
             tarih = normalize_fatura_tarihi(d["tarih"])
