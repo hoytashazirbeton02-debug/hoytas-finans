@@ -122,7 +122,8 @@ def verify_desktop():
             h.HoytasApp.show_puantaj(app, employee)
             app.update()
             window = next(child for child in app.winfo_children() if isinstance(child, h.tk.Toplevel))
-            assert window.state() == "zoomed"
+            from test_v174_window_layout import verify_work_area
+            verify_work_area(window)
             widgets = list(descendants(window))
             header = next(widget for widget in widgets if isinstance(widget, h.tk.Label)
                           and widget.cget("text") == "06 Paz")
