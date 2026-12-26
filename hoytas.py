@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 179
+APP_VERSION = 180
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1690,6 +1690,10 @@ class HoytasApp(tk.Tk):
         self.style.configure("Metric.TLabel", background="#FFFFFF", foreground="#1F3028", font=("Segoe UI", 18, "bold"))
         self.style.map("CariCard.TNotebook.Tab", background=[("selected", "#DCEBDB")],
                        foreground=[("selected", "#174D30")])
+        self.style.configure("Statement.Treeview", rowheight=36, font=("Segoe UI", 10))
+        self.style.configure("Statement.Treeview.Heading", background="#174D30", foreground="#FFFFFF",
+                             font=("Segoe UI", 10, "bold"), padding=(8,10))
+        self.style.map("Statement.Treeview.Heading", background=[("active","#326C40")])
         self.style.configure("CariSummary.TFrame", background="#E9F0E5")
         self.style.configure("CariSummary.TLabel", background="#E9F0E5", foreground="#174D30")
         self._build()
@@ -2120,7 +2124,15 @@ class HoytasApp(tk.Tk):
                  font=("Segoe UI", 9)).pack(side="right", padx=24)
         tk.Frame(self, bg="#56BA00", height=3).pack(fill="x")
         self.style.layout("Workspace.TNotebook.Tab", [])
-        self.tabs = ttk.Notebook(self, style="Workspace.TNotebook")
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        self.workspace_body = body
+        self.sidebar = tk.Frame(body, bg="#183C29", width=max(216,int(self.winfo_fpixels("2.25i"))))
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.pack_propagate(False)
+        self.workspace = ttk.Frame(body)
+        self.workspace.pack(side="left", fill="both", expand=True)
+        self.tabs = ttk.Notebook(self.workspace, style="Workspace.TNotebook")
         self.tabs.pack(fill="both", expand=True, padx=10, pady=(0, 6))
         self.dashboard = ttk.Frame(self.tabs, padding=18)
         self.cari_tab = ttk.Frame(self.tabs, padding=12)
@@ -2157,7 +2169,7 @@ class HoytasApp(tk.Tk):
             self.tabs.add(frame, text=title)
             if frame != self.dashboard:
                 self.tabs.hide(frame)
-        nav = ttk.Frame(self)
+        nav = ttk.Frame(self.workspace)
         nav.pack(fill="x", before=self.tabs, padx=10, pady=(8, 0))
         self.style.configure("Navigation.TButton", padding=(8, 4))
         self.style.configure("Selected.Navigation.TButton", background="#DEF2C4", foreground="#1F3412")
@@ -2189,7 +2201,7 @@ class HoytasApp(tk.Tk):
         nav.configure(height=overview.winfo_reqheight() + 4)
         nav.bind("<Configure>", lambda _event: self._layout_module_navigation(nav, nav_items))
 
-        self.module_strip = ttk.Frame(self)
+        self.module_strip = ttk.Frame(self.workspace)
         self.module_strip.pack(fill="x", before=self.tabs, padx=10, pady=(8, 0))
         self.module_controls = {}
         for frame, title in modules.items():
@@ -2222,6 +2234,8 @@ class HoytasApp(tk.Tk):
             for button in set(nav_groups.values()):
                 prefix = "Selected." if button is current_group else ""
                 button.configure(style=f"{prefix}Navigation.{button.winfo_class()}")
+            if hasattr(self, "_sidebar_buttons"):
+                self._highlight_sidebar()
 
         self.tabs.bind("<<NotebookTabChanged>>", highlight_module, add="+")
         highlight_module()
@@ -2240,7 +2254,7 @@ class HoytasApp(tk.Tk):
         self._build_gelen_faturalar()
         self._build_kasa()
         self._build_extra_tabs()
-        bottom = ttk.Frame(self, padding=(18, 4, 18, 12))
+        bottom = ttk.Frame(self.workspace, padding=(18, 4, 18, 12))
         bottom.pack(side="bottom",fill="x",before=self.tabs)
         ttk.Button(bottom, text="Yenile (F5)", command=self._refresh_from_button).pack(side="left", padx=(0, 6))
         other = nav_groups[str(self.stok_tab)]
@@ -2272,6 +2286,128 @@ class HoytasApp(tk.Tk):
         for label, action in settings:
             system_menu.add_command(label=label, command=action)
         other_menu.add_cascade(label="Sistem", menu=system_menu)
+        self._build_sidebar(modules, reports, system_menu)
+        self.workspace_body.bind("<Configure>", self._responsive_navigation, add="+")
+        self.after_idle(self._responsive_navigation)
+
+    def _build_sidebar(self, modules, reports, system_menu):
+        """Full-height navigation using the same real pages and actions as the compact menu."""
+        bg, panel, active = "#183C29", "#214B35", "#326C40"
+        self._sidebar_buttons = {}
+        self._sidebar_groups = {}
+        self._sidebar_group_for_page = {}
+        self._sidebar_expanded = None
+        self._sidebar_colors = (bg, panel, active)
+        title = tk.Label(self.sidebar, text="HOYTAŞ", fg="#FFFFFF", bg=bg,
+                         font=("Segoe UI", 15, "bold"), anchor="w")
+        set_brand_logo(title,max_size=36,compound="left")
+        title.pack(fill="x", padx=15, pady=(12, 0))
+        tk.Label(self.sidebar, text="Hazır Beton · Finans", fg="#DCEBDD", bg=bg,
+                 font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=15, pady=(0, 12))
+        footer = tk.Frame(self.sidebar, bg=bg)
+        footer.pack(side="bottom", fill="x", padx=10, pady=8)
+        tk.Label(footer, text=f"v{APP_VERSION}", fg="#DCEBDD", bg=bg,
+                 font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", padx=4)
+        wrap = tk.Frame(self.sidebar, bg=bg)
+        wrap.pack(fill="both", expand=True)
+        canvas = tk.Canvas(wrap, bg=bg, highlightthickness=0, borderwidth=0)
+        scroll = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.configure(yscrollcommand=scroll.set)
+        navigation = tk.Frame(canvas, bg=bg)
+        body_id = canvas.create_window((0, 0), window=navigation, anchor="nw")
+        navigation.bind("<Configure>", lambda _e:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event:canvas.itemconfigure(body_id,width=event.width))
+        def wheel(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1,"units")
+        canvas.bind("<MouseWheel>", wheel)
+        navigation.bind("<MouseWheel>", wheel)
+        def nav_button(parent, label, command, *, sub=False):
+            button = tk.Button(parent,text=label,command=command,bg=panel if sub else bg,
+                fg="#F8FBF8",activebackground=active,activeforeground="#FFFFFF",
+                font=("Segoe UI", 9 if sub else 10, "normal" if sub else "bold"),
+                anchor="w",padx=20 if sub else 12,pady=6,relief="flat",
+                highlightthickness=0,borderwidth=0,cursor="hand2")
+            button.pack(fill="x",padx=5,pady=1)
+            button.bind("<MouseWheel>", wheel)
+            return button
+        self._sidebar_buttons[str(self.dashboard)] = nav_button(navigation,"Ana Sayfa",lambda:self._open_module(self.dashboard))
+        groups = (
+            ("Cari Hesaplar", ((self.cari_tab,"Cari Hesaplar"),(self.cari_card_page,"Cari Hesap Ekstresi"),
+                              (self.borc_takip_tab,"Borçları Kalan Cariler"),(self.debt_report_tab,"Güncel Borç Dökümü"),
+                              (self.alisveris_cari_tab,"Tedarikçi Cari"))),
+            ("Beton Satışları", ((self.beton_tab,"Beton Satışları"),(self.mastarci_tab,"Mastarcı Hesabı"))),
+            ("Faturalar", ((self.fatura_tab,"Satış Faturaları"),(self.gelen_fatura_tab,"Alış Faturaları"))),
+            ("Çekler", ((self.cek_tab,"Çek İşlemleri"),)),
+            ("Kasa / Banka", ((self.kasa_tab,"Nakit Kasa"),(self.banka_tab,"Banka İşlemleri"),(self.hareket_tab,"Gelir / Gider"))),
+            ("Personel", ((self.personel_tab,"Personel"),(self.maas_tab,"Maaş ve Avans"))),
+            ("Stok / Depo", ((self.stok_tab,"Stok / Depo"),(self.stok_hareket_tab,"Stok Hareketleri"))),
+        )
+        for group, pages in groups:
+            holder = tk.Frame(navigation,bg=bg)
+            holder.pack(fill="x")
+            heading = nav_button(holder,group+"  ▸",lambda key=group:self._toggle_sidebar_group(key))
+            children = tk.Frame(holder,bg=panel)
+            self._sidebar_groups[group]=(heading,children)
+            for page,label in pages:
+                # The customer statement requires an existing selected cari; never open an empty card.
+                action = self._sidebar_open_statement if page is self.cari_card_page else lambda p=page:self._open_module(p)
+                self._sidebar_buttons[str(page)] = nav_button(children,label,action,sub=True)
+                self._sidebar_group_for_page[str(page)] = group
+        def post_menu(menu, button):
+            try:
+                menu.tk_popup(button.winfo_rootx()+button.winfo_width(),button.winfo_rooty())
+            finally:
+                menu.grab_release()
+        report_button = nav_button(navigation,"Raporlar  ▸",lambda:post_menu(reports,report_button))
+        settings_button = nav_button(navigation,"Ayarlar / Yönetim  ▸",lambda:post_menu(system_menu,settings_button))
+        self._highlight_sidebar()
+
+    def _sidebar_open_statement(self):
+        if getattr(self.cari_card_page,"_customer_id",None) is not None and self.tabs.tab(self.cari_card_page,"state") != "hidden":
+            self._open_module(self.cari_card_page)
+        elif self.cari_tree.selection():
+            self.show_cari_hareketleri()
+        else:
+            self._open_module(self.cari_tab)
+            self.after_idle(lambda:self.cari_search_entry.focus_set())
+
+    def _toggle_sidebar_group(self, group, *, keep=False):
+        wanted = group if keep or self._sidebar_expanded != group else None
+        for name,(heading,children) in self._sidebar_groups.items():
+            if name == wanted:
+                children.pack(fill="x",padx=4,pady=(0,4))
+            else:
+                children.pack_forget()
+            heading.configure(text=name+("  ▾" if name==wanted else "  ▸"))
+        self._sidebar_expanded = wanted
+
+    def _highlight_sidebar(self):
+        selected = self.tabs.select()
+        group = self._sidebar_group_for_page.get(selected)
+        if group and self._sidebar_expanded != group:
+            self._toggle_sidebar_group(group,keep=True)
+        bg,panel,active=self._sidebar_colors
+        for key,button in self._sidebar_buttons.items():
+            color=active if key==selected else (panel if key in self._sidebar_group_for_page else bg)
+            button.configure(bg=color)
+
+    def _responsive_navigation(self, event=None):
+        """Sidebar on ordinary desktop widths; retain compact top menu for narrow/high-DPI windows."""
+        width = self.workspace_body.winfo_width()
+        if width <= 1:
+            return
+        normal = width >= max(1080,self.winfo_fpixels("10i"))
+        if getattr(self,"_wide_navigation",None)==normal:
+            return
+        self._wide_navigation=normal
+        if normal:
+            self.sidebar.pack(side="left",fill="y",before=self.workspace)
+            self.module_navigation.pack_forget()
+        else:
+            self.sidebar.pack_forget()
+            self.module_navigation.pack(fill="x",before=self.module_strip,padx=10,pady=(8,0))
 
     def _layout_workspace_tabs(self, _event=None):
         width = self.module_strip.winfo_width()
@@ -2907,7 +3043,8 @@ class HoytasApp(tk.Tk):
                 messagebox.showerror("Güncelleme yapılamadı", str(exc), parent=self)
 
     def _build_dashboard(self):
-        ttk.Label(self.dashboard, text="Genel Bakış", font=("Segoe UI", 19, "bold")).pack(anchor="w")
+        ttk.Label(self.dashboard, text="Ana Sayfa  /  Genel Bakış", font=("Segoe UI", 10), foreground="#315B46").pack(anchor="w")
+        ttk.Label(self.dashboard, text="Genel Bakış", font=("Segoe UI", 24, "bold"), foreground="#174D30").pack(anchor="w",pady=(1,8))
         actions = ttk.Frame(self.dashboard)
         actions.pack(fill="x", pady=(8, 4))
         for label, command in (
@@ -2939,10 +3076,11 @@ class HoytasApp(tk.Tk):
             ("bugun_m3", "Bugünkü beton"), ("gelir", "Dönem geliri"), ("gider", "Dönem gideri"),
             ("cek", "Bekleyen çek"), ("stok", "Stok kalemi"), ("acik_borc", "Açık cari borcu"),
         ]):
-            card = ttk.LabelFrame(self.metrics, text=label, padding=10, style="Metric.TLabelframe")
-            card.grid(row=index // 3, column=index % 3, sticky="nsew", padx=(0, 10), pady=3)
-            val = ttk.Label(card, text="—", style="Metric.TLabel")
-            val.pack(anchor="w")
+            card = ttk.LabelFrame(self.metrics, text=label, padding=(14,16), style="Metric.TLabelframe")
+            card.grid(row=index // 3, column=index % 3, sticky="nsew", padx=(0, 10), pady=7)
+            value_colors={"gelir":"#216438","gider":"#9B1C1C","acik_borc":"#8B2020","cek":"#315C80"}
+            val = ttk.Label(card, text="—", style="Metric.TLabel", foreground=value_colors.get(key,"#174D30"))
+            val.pack(anchor="w",pady=(4,8))
             self.metric_labels[key] = val
         attention = ttk.Frame(self.dashboard)
         attention.pack(fill="x", pady=(10, 4))
@@ -2952,7 +3090,8 @@ class HoytasApp(tk.Tk):
             button.pack(side="left", padx=(0, 6))
             self.dashboard_attention[kind] = button
         self.debt_alert_label = ttk.Label(self.dashboard, font=("Segoe UI", 10))
-        self.debt_alert_label.pack(anchor="w", pady=(8, 4))
+        self.debt_alert_label.configure(style="CariSummary.TLabel",padding=(12,8))
+        self.debt_alert_label.pack(fill="x", pady=(8, 4))
         self.dashboard.bind("<Configure>", lambda event: self.debt_alert_label.configure(
             wraplength=max(event.width - 36, 1)))
 
@@ -3367,6 +3506,7 @@ class HoytasApp(tk.Tk):
                         ("ID", "Tarih", "Tür", "İşlem", "Açıklama / Belge", "Ödeme", "Borç (TL)", "Ödeme / Mahsup (TL)", "İşlem Sonu Bakiye"),
                         (45, 92, 65, 90, 270, 90, 100, 120, 200), show_id=False,
                         print_button=False)
+        mt.configure(style="Statement.Treeview")
         edit_movement = ttk.Button(movement_actions, text="Hareketi Düzenle",
                                    command=lambda: refresh_card(lambda _cari: self.edit_selected(mt, "hareket")))
         mt.bind("<<TreeviewSelect>>", lambda _event:

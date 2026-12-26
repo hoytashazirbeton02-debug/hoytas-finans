@@ -51,7 +51,7 @@ def verify():
         assert card.master is app.tabs and app.tabs.select() == str(card)
         assert card.winfo_ismapped() and card.winfo_width() >= app.tabs.winfo_width() - 8
         assert not any(isinstance(widget, h.tk.Toplevel) for widget in app.winfo_children())
-        assert app.module_navigation.winfo_ismapped()
+        assert app.module_navigation.winfo_ismapped() or app.sidebar.winfo_ismapped()
         widgets = list(descendants(card))
         notebook = next(widget for widget in widgets if isinstance(widget, h.ttk.Notebook))
         page = card.nametowidget(notebook.select())

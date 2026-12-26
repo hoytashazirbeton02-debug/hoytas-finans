@@ -1,0 +1,5 @@
+HOYTAŞ v180
+- Kurumsal yeşil sol menü, HOYTAŞ amblemi, geniş ekran çalışma alanı ve kapatılabilir sekmeler.
+- Genel bakışta daha okunaklı özet kartları, cari ekstrede belirgin tablo başlıkları.
+- Küçük ekranlarda eski kompakt üst menüye otomatik geçiş.
+- Veritabanı şeması ve cari hesaplama kuralları değişmedi.
