@@ -1,0 +1,6 @@
+HOYTAŞ Finans v184
+
+- PDF ve Excel kayıtlarından sonra uzun dosya yolu içeren uyarı pencereleri kaldırıldı.
+- Başarılı kayıtta 2,5 saniye sonra kendiliğinden kapanan yeşil bildirim eklendi.
+- PDF önizleme, yazdırma, dosya kaydetme ve mevcut veri doğrulamaları korundu.
+- Fatura işlemleri ve cari verileri değiştirilmedi.
