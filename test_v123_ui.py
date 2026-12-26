@@ -11,6 +11,12 @@ def verify(scale, width):
     errors = []
     app.report_callback_exception = lambda *error: errors.append(error)
     try:
+        app.update()
+        if h.os.name == "nt":
+            from hybrid_window_layout import client_fills_work_area, client_work_area
+            assert app.state() == "zoomed", app.state()
+            assert client_fills_work_area(app), client_work_area(app)
+            app.state("normal")
         app.tk.call("tk", "scaling", scale)
         app.geometry(f"{width}x650")
         app.update()
