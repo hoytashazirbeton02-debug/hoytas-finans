@@ -1039,15 +1039,6 @@ class HoytasApp(tk.Tk):
         ]
         for frame, title in tab_items:
             self.tabs.add(frame, text=title)
-        nav = ttk.Frame(self)
-        nav.pack(fill="x",before=self.tabs,padx=10,pady=4)
-        ttk.Label(nav,text="Menüye git:").pack(side="left")
-        names = [title.replace("\n"," ") for _,title in tab_items]
-        jump = ttk.Combobox(nav,values=names,state="readonly",width=28)
-        jump.pack(side="left",padx=6)
-        jump.current(0)
-        jump.bind("<<ComboboxSelected>>",lambda e:self.tabs.select(tab_items[jump.current()][0]))
-        self.tabs.bind("<<NotebookTabChanged>>",lambda e:jump.current(self.tabs.index("current")),add="+")
         # Her sekmenin kendine ait işlem rehberi; genel açıklama yerine bağlama özgü bilgi.
         ttk.Label(self.cari_tab, text="Cari bakiyeleri ve faturalar ayrı izlenir. Bir carinin toplam borcunu ve fatura tahsilatını ilgili kayıt üzerinden kontrol edin.", foreground="#315B46", wraplength=1200).pack(anchor="w", pady=(0, 8))
         ttk.Label(self.beton_tab, text="Beton cinsi, m³, şantiye, pompa bedeli ve tahsilat durumunu burada takip edin. Satış açıklamasına teslim/şantiye bilgisini yazın.", foreground="#315B46", wraplength=1200).pack(anchor="w", pady=(0, 8))
@@ -1663,9 +1654,7 @@ class HoytasApp(tk.Tk):
         actions=ttk.Frame(win,padding=(12,0,12,12)); actions.pack(fill="x")
         ttk.Button(actions,text="Beton-Cari Bağlantısını Kontrol Et",
                    command=lambda:self.repair_cari_beton_links(cari_id,win)).pack(side="left",padx=(0,8))
-        ttk.Button(actions,text="Cari Hesap PDF",command=lambda:self.export_single_cari_pdf(cari_id,unvan,"Cari Hesap Ekstresi")).pack(side="left",padx=(0,8))
-        ttk.Button(actions,text="Beton Cari PDF",command=lambda:self.export_single_cari_pdf(cari_id,unvan,"Cari Beton Satış Dökümü")).pack(side="left",padx=(0,8))
-        ttk.Button(actions,text="Excel Dökümü Al",command=lambda:self.export_single_cari_excel(cari_id,unvan)).pack(side="left",padx=(0,8))
+        ttk.Button(actions,text="Döküm Al (PDF / Excel)",command=lambda:self._cari_report_choice(cari_id,unvan)).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="Seçili cari hareketini düzenle",command=lambda:self._edit_cari_move_from_window(mt)).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="Kapat",command=win.destroy).pack(side="right")
 
@@ -1993,6 +1982,27 @@ class HoytasApp(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Cari kontrol hatası",str(exc),parent=self)
 
+    def _cari_report_choice(self, cari_id, unvan):
+        options = ["Cari Hesap Ekstresi (PDF)", "Cari Hareket Dökümü (PDF)",
+                   "Beton Satış Dökümü (PDF)", "Cari Hesap Dökümü (Excel)"]
+        choice = self.prompt("Cari Dökümü Al", [("rapor", "Döküm türü", "combo", options)])
+        if not choice:
+            return
+        selected = choice["rapor"]
+        if selected == options[3]:
+            self.export_single_cari_excel(cari_id, unvan)
+        else:
+            report_type = ["Cari Hesap Ekstresi", "Cari Hareket Dökümü",
+                           "Cari Beton Satış Dökümü"][options.index(selected)]
+            self.export_single_cari_pdf(cari_id, unvan, report_type)
+
+    def _selected_cari_report_choice(self):
+        selection = self.cari_tree.selection()
+        if not selection:
+            return messagebox.showinfo("Cari seçin", "Önce dökümü alınacak cariyi seçin.", parent=self)
+        values = self.cari_tree.item(selection[0], "values")
+        self._cari_report_choice(int(values[0]), str(values[2]))
+
     def _build_cari(self):
         bar = ttk.Frame(self.cari_tab); bar.pack(fill="x")
         ttk.Label(bar, text="Cari Hesaplar", font=("Segoe UI", 16, "bold")).pack(side="left")
@@ -2012,8 +2022,7 @@ class HoytasApp(tk.Tk):
         row=ttk.Frame(self.cari_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Kaydı Düzenle",command=lambda:self.edit_selected(self.cari_tree,"cari")).pack(side="left")
         ttk.Button(row,text="Cari Hareketlerini Gör",command=self.show_cari_hareketleri).pack(side="left",padx=(0,8))
-        ttk.Button(row,text="Cari Ekstresi PDF",command=lambda:self.export_selected_cari_pdf("Cari Hesap Ekstresi")).pack(side="left",padx=(0,8))
-        ttk.Button(row,text="Cari Hareket PDF",command=lambda:self.export_selected_cari_pdf("Cari Hareket Dökümü")).pack(side="left",padx=(0,8))
+        ttk.Button(row,text="Döküm Al",command=self._selected_cari_report_choice).pack(side="left",padx=(0,8))
         ttk.Button(row,text="Tahsilat Al / Cari Borcunu Düş",command=self.cari_tahsilat).pack(side="left",padx=8)
         ttk.Button(row, text="Seçili Kaydı Sil", command=lambda: self.delete_selected(self.cari_tree,"cari")).pack(side="right")
 
@@ -2026,7 +2035,6 @@ class HoytasApp(tk.Tk):
         search = ttk.Entry(bar, textvariable=self.borc_search, width=28)
         search.pack(side="left")
         self.borc_search.trace_add("write", lambda *_: self._apply_tree_search(self.borc_tree) if hasattr(self, "borc_tree") else None)
-        ttk.Button(bar, text="Listeyi Yenile", command=self.refresh_all).pack(side="right", padx=(6, 0))
         ttk.Label(self.borc_takip_tab,
                   text="Yalnızca kalan borcu bulunan cariler listelenir. Ödeme kaydı girildiğinde kalan tutar otomatik güncellenir.",
                   foreground="#53645A").pack(anchor="w", pady=(8, 6))
