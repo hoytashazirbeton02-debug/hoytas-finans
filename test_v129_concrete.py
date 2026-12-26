@@ -30,6 +30,7 @@ def verify():
                           _refresh_selected_module=lambda: None, current_user={})
     for name in ("_prompt_for_cari", "_report_filename", "_safe_export_name"):
         setattr(app, name, MethodType(getattr(h.HoytasApp, name), app))
+    app._export_success = lambda kind: None  # Headless test: no Tk notification window.
     h.HoytasApp.add_beton(app, (customer, "Rapor Denemesi"))
     with h.connect() as db:
         sale, fee, total = db.execute("""SELECT id,mikser_nakliye_ucreti,toplam FROM beton_satis
