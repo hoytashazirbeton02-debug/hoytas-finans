@@ -48,7 +48,7 @@ def fit_work_area(window, parent=None):
             window.update_idletasks()
             _u, _h, work = windows_work_area(parent.winfo_toplevel() if parent is not None else window)
             user32, hwnd, _ = windows_work_area(window)
-            left, top, right, bottom = safe_outer_rect(work)
+            left, top, right, bottom = safe_outer_rect(work, margin=24)
             user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, wintypes.UINT)
             user32.SetWindowPos.restype = wintypes.BOOL
@@ -67,7 +67,10 @@ def fit_work_area(window, parent=None):
             height = max(1, bottom-top-border_h)
             old_min_w, old_min_h = window.minsize()
             window.minsize(min(old_min_w,width), min(old_min_h,height))
-            window.geometry(f"{width}x{height}")
+            # Explicit Tk coordinates prevent the initial window-manager placement
+            # from relocating the just-sized window to the monitor edge.
+            position = f"+{left}+{top}" if left >= 0 and top >= 0 else ""
+            window.geometry(f"{width}x{height}{position}")
             window.update_idletasks()
             # Actual Win32 outer dimensions include title bar and frame, unlike Tk geometry.
             if user32.SetWindowPos(hwnd, None, left, top, right-left, bottom-top, 0x0014):
