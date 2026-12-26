@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -15,6 +15,7 @@ on:
       - 'test_v163_debt_layout.py'
       - 'hybrid_debt_report_layout.py'
       - 'test_v170_debt_emphasis.py'
+      - 'test_v172_descriptions.py'
       - 'hybrid_windows_icon.py'
       - 'hybrid_shortcut_setup.py'
       - 'HOYTAS_Dogrudan_Kisayol.vbs'
@@ -84,6 +85,9 @@ jobs:
           python test_v154_cari_reports.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v172_descriptions.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v157_supplier.py --desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -123,7 +127,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:

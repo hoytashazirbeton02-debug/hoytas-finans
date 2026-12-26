@@ -1,0 +1,7 @@
+HOYTAŞ v172 — Açıklama ve döküm okunabilirliği
+- Açıklama ve notlar çok satırlı girilebilir. Listelerde seçili kaydın tam açıklaması okunabilir ve kopyalanabilir.
+- Beton satış dökümlerinde aynı bilgiler tekrarlanmaz; kullanıcı notu, gerektiğinde şantiye, fatura ve fiyat bekleme bilgisi görünür.
+- Çek ve fatura listelerine mevcut not/açıklamalar eklendi.
+- PDF açıklama sütunları genişletildi, uzun satırlar gerektiğinde sayfalar arasında bölünebilir.
+- Excel açıklama ve not sütunları satır kaydırır; yükseklik içeriğe göre ayarlanır.
+- Veri tabanı şeması, eski kayıtlar, cari bakiye ve borç hesaplama kuralları değiştirilmedi.

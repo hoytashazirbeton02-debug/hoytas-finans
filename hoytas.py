@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 171
+APP_VERSION = 172
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1282,6 +1282,45 @@ def format_beton_aciklama(cinsi, miktar, birim_fiyat, pompa_ucreti=0, toplam=Non
     return " • ".join(parts)
 
 
+def concrete_note(notlar="", santiye="", *, invoice="", price=None):
+    """Only information not already displayed in separate concrete columns."""
+    parts = []
+    if price is not None and safe_float(price or 0) <= 0:
+        parts.append("Birim fiyat bekliyor")
+    if str(invoice or "").strip():
+        parts.append(f"Fatura: {invoice}")
+    if str(santiye or "").strip():
+        parts.append(f"Şantiye: {santiye}")
+    if str(notlar or "").strip():
+        parts.append(str(notlar).strip())
+    return " · ".join(parts) or "—"
+
+
+def fit_description_columns(sheet, header_row=1):
+    """Wrap descriptive cells and reserve a conservative height for every line."""
+    from copy import copy
+    from textwrap import wrap
+    from openpyxl.utils import get_column_letter
+    for cell in sheet[header_row]:
+        heading = str(cell.value or "").casefold()
+        if not any(word in heading for word in ("açıklama", "aciklama", "notlar", "not /", "malzeme / hizmet")):
+            continue
+        col = cell.column
+        dim = sheet.column_dimensions[get_column_letter(col)]
+        dim.width = max(dim.width or 0, 48)
+        # A conservative width also accounts for proportional font glyphs.
+        chars = max(12, int(dim.width * 0.78))
+        for row in range(header_row + 1, sheet.max_row + 1):
+            target = sheet.cell(row, col)
+            alignment = copy(target.alignment)
+            alignment.wrap_text = True
+            alignment.vertical = "top"
+            target.alignment = alignment
+            lines = sum(max(1, len(wrap(line, width=chars))) for line in str(target.value or "").split("\n"))
+            height = min(409, max(24, 16 * lines + 6))
+            sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, height)
+
+
 def cari_movement_description(kind, category, description, payment, sale=None):
     """A readable presentation of the stored movement; never changes its accounting value."""
     note = str(description or "").strip()
@@ -1964,7 +2003,7 @@ class HoytasApp(tk.Tk):
         ttk.Label(bar,text="Gelen Alış Faturaları",font=("Segoe UI",16,"bold")).pack(side="left")
         ttk.Button(bar,text="+ Gelen Fatura Gir",command=self.add_gelen_fatura).pack(side="right")
         ttk.Label(self.gelen_fatura_tab,text="Tedarikçi faturalarını, vadesini ve kısmi/tam ödemelerini takip edin. Bu kayıt resmi e-belge portalına gönderim yapmaz.",foreground="#7a4b00",wraplength=1100).pack(anchor="w",pady=(7,8))
-        self.gelen_fatura_tree=self._tree(self.gelen_fatura_tab,("id","tarih","vade","cari","belge","ara","kdv","toplam","odenen","kalan","durum"),("ID","Fatura Tarihi","Vade","Tedarikçi","Fatura No","Ara Toplam","KDV","Genel Toplam","Ödenen","Kalan","Durum"),(42,95,95,180,120,105,85,115,105,105,100))
+        self.gelen_fatura_tree=self._tree(self.gelen_fatura_tab,("id","tarih","vade","cari","belge","ara","kdv","toplam","odenen","kalan","durum","aciklama"),("ID","Fatura Tarihi","Vade","Tedarikçi","Fatura No","Ara Toplam","KDV","Genel Toplam","Ödenen","Kalan","Durum","Açıklama"),(42,95,95,180,120,105,85,115,105,105,100,250))
         row=ttk.Frame(self.gelen_fatura_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Faturaya Ödeme Gir",command=lambda: self._offer_payment_receipt("invoice", self.odeme_gelen_fatura())).pack(side="left")
         ttk.Button(row, text="Ödeme Makbuzları", command=self._invoice_payment_receipts).pack(side="left", padx=6)
@@ -2043,7 +2082,7 @@ class HoytasApp(tk.Tk):
                   foreground="#7a4b00", wraplength=900).pack(anchor="w", pady=(8, 0))
         row = ttk.Frame(self.fatura_tab)
         row.pack(fill="x", pady=8)
-        self.fatura_tree=self._tree(self.fatura_tab,("id","tarih","cari","belge","miktar","ara","kdv","toplam","tevkifat","net","odenen","kalan","durum"),("ID","Tarih","Cari","Belge No","m³","Ara Toplam TL","KDV TL","Genel Toplam TL","Tevkifat TL","Net TL","Tahsil TL","Kalan TL","Durum"),(45,100,200,120,70,120,100,120,110,110,110,110,125))
+        self.fatura_tree=self._tree(self.fatura_tab,("id","tarih","cari","belge","miktar","ara","kdv","toplam","tevkifat","net","odenen","kalan","durum","aciklama"),("ID","Tarih","Cari","Belge No","m³","Ara Toplam TL","KDV TL","Genel Toplam TL","Tevkifat TL","Net TL","Tahsil TL","Kalan TL","Durum","Açıklama"),(45,100,200,120,70,120,100,120,110,110,110,110,125,250))
         ttk.Button(row, text="Cari Kontrolü",
                    command=lambda: self.selected_invoice_document(self.fatura_tree, review=True)).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="Taslak PDF", command=lambda: self.selected_invoice_document(self.fatura_tree)).pack(side="left", padx=(0, 8))
@@ -3018,7 +3057,42 @@ class HoytasApp(tk.Tk):
             if os.name == "nt":
                 ttk.Button(searchbar, text="Yazdır", command=lambda: self._print_tree(tree, title)).pack(
                     side="left", padx=(8, 0))
+        detail_columns = [col for col, heading in zip(columns, headings)
+                          if col in ("aciklama", "notlar") or
+                          any(word in str(heading).casefold() for word in ("açıklama", "notlar"))]
+        if detail_columns:
+            ttk.Button(searchbar, text="Açıklamayı Gör",
+                       command=lambda: self._show_full_row_text(tree, detail_columns)).pack(side="left", padx=4)
         return tree
+
+    def _show_full_row_text(self, tree, columns):
+        selected = tree.selection()
+        if not selected:
+            return messagebox.showinfo("Açıklama", "Önce bir kayıt seçin.", parent=tree)
+        parent = tree.winfo_toplevel()
+        window = tk.Toplevel(parent)
+        window.title("Kayıt Açıklaması")
+        window.geometry("720x380")
+        window.minsize(400, 240)
+        window.transient(parent)
+        body = ttk.Frame(window, padding=12)
+        body.pack(fill="both", expand=True)
+        view = tk.Text(body, wrap="word", font=("Segoe UI", 11), padx=10, pady=10)
+        scroll = ttk.Scrollbar(body, command=view.yview)
+        view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        view.pack(side="left", fill="both", expand=True)
+        value = "\n\n".join(f"{tree.heading(col, 'text')}:\n{tree.set(selected[0], col) or '—'}" for col in columns)
+        view.insert("1.0", value)
+        view.configure(state="disabled")
+        buttons = ttk.Frame(window, padding=(12, 0, 12, 12))
+        buttons.pack(fill="x")
+        def copy_note():
+            window.clipboard_clear()
+            window.clipboard_append(value)
+        ttk.Button(buttons, text="Kopyala", command=copy_note).pack(side="left")
+        ttk.Button(buttons, text="Kapat", command=window.destroy).pack(side="right")
+        window.bind("<Escape>", lambda _event: window.destroy())
 
     def _print_dashboard(self):
         rows = [("Gösterge", "Değer"), ("Gelir / Gider Dönemi", self.dashboard_period.get())]
@@ -3222,7 +3296,7 @@ class HoytasApp(tk.Tk):
                 ORDER BY h.tarih ASC, h.id ASC
             """, (cari_id,)).fetchall()
             sales=c.execute("SELECT b.id,b.tarih,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.odeme_durumu,''),COALESCE(b.aciklama,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti,f.belge_no FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id LEFT JOIN fatura f ON f.id=b.fatura_id WHERE b.cari_id=? ORDER BY b.tarih ASC,b.id ASC",(cari_id,)).fetchall()
-            checks=c.execute("SELECT id,yon,COALESCE(banka,''),COALESCE(cek_no,''),vade,tutar,durum FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC",(cari_id,)).fetchall()
+            checks=c.execute("SELECT id,yon,COALESCE(banka,''),COALESCE(cek_no,''),vade,tutar,durum,COALESCE(notlar,'') FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC",(cari_id,)).fetchall()
         balance=totals[0]-totals[1]
         total_m3 = sum(safe_float(r[3] or 0) for r in sales)
         summary = ttk.Frame(top, style="CariSummary.TFrame")
@@ -3397,18 +3471,16 @@ class HoytasApp(tk.Tk):
         site_picker.bind("<<ComboboxSelected>>", lambda _event: self._apply_tree_search(st))
         sales_rows = []
         for r in sales:
-            detail = format_beton_aciklama(r[2],r[3],r[4],r[5],r[6],r[9],r[8],r[7],r[10])
-            if r[11]:
-                detail = f"Fatura {r[11]} · {detail}"
+            detail = concrete_note(r[8], invoice=r[11], price=r[4])
             sales_rows.append((r[0],r[1],r[9] or "-",r[2],format_m3(r[3]),f"{r[4]:,.2f}",f"{r[5]:,.2f}" if r[5] else "Yok",f"{r[10]:,.2f}" if r[10] else "-",f"{r[6]:,.2f}",r[7],detail))
         self.fill_tree(st, sales_rows)
         cf = ttk.Frame(nb, padding=6)
         nb.add(cf, text="Bağlı Çekler")
-        ct = self._tree(cf, ("id", "yon", "banka", "no", "vade", "tutar", "durum"),
-                        ("ID", "Yön", "Banka", "Çek No", "Vade", "Tutar TL", "Durum"),
-                        (45, 100, 160, 140, 110, 140, 150), show_id=False)
-        self.fill_tree(ct, [(cid, direction, bank, number, due, f"{amount:,.2f}", status)
-                            for cid, direction, bank, number, due, amount, status in checks])
+        ct = self._tree(cf, ("id", "yon", "banka", "no", "vade", "tutar", "durum", "notlar"),
+                        ("ID", "Yön", "Banka", "Çek No", "Vade", "Tutar TL", "Durum", "Notlar"),
+                        (45, 100, 160, 140, 110, 140, 150, 250), show_id=False)
+        self.fill_tree(ct, [(cid, direction, bank, number, due, f"{amount:,.2f}", status, notes)
+                            for cid, direction, bank, number, due, amount, status, notes in checks])
         if not checks:
             nb.hide(cf)
         else:
@@ -3886,6 +3958,7 @@ class HoytasApp(tk.Tk):
             for cells in sheet.columns:
                 sheet.column_dimensions[cells[0].column_letter].width = max(14, min(45, max(
                     len(str(cell.value or "")) + 2 for cell in cells)))
+            fit_description_columns(sheet)
             if not self._preview_excel(workbook, parent):
                 return
             path = filedialog.asksaveasfilename(parent=parent, title="Beton Satışları Excel Kaydet",
@@ -3990,7 +4063,7 @@ class HoytasApp(tk.Tk):
             sh.append(["", "", "", "", "TOPLAM", debt, credit, balance])
             ss = wb.create_sheet("Beton Satışları")
             ss.append(["Tarih", "Beton Cinsi", "Miktar (m³)", "Birim Fiyat (TL/m³)", "Pompa Ücreti (TL)", "Mikser Nakliye (TL)", "Toplam (TL)", "Ödeme Durumu", "Açıklama"])
-            for r in sales: ss.append([display_date(r[0]), r[1], safe_float(r[2] or 0), r[3], r[4], r[9], r[5], r[6], format_beton_aciklama(r[1],r[2],r[3],r[4],r[5],r[8],r[7],r[6],r[9])])
+            for r in sales: ss.append([display_date(r[0]), r[1], safe_float(r[2] or 0), r[3], r[4], r[9], r[5], r[6], concrete_note(r[7], r[8], price=r[3])])
             ss.append(["", "TOPLAM BETON (m³)", total_m3,
                        "", "", sum(row[9] for row in sales), total_sales_amount, "", ""])
             sc = wb.create_sheet("Bağlı Çekler")
@@ -4067,6 +4140,8 @@ class HoytasApp(tk.Tk):
                         if cell.data_type == "f":
                             # Descriptions are data, not executable spreadsheet formulas.
                             cell.data_type = "s"
+            for sheet in (sh, ss, sc):
+                fit_description_columns(sheet)
             prepare_cari_excel_print_layout(wb, logo_path)
             if preview and not self._preview_excel(wb, self):
                 return
@@ -4708,6 +4783,7 @@ class HoytasApp(tk.Tk):
                 cell.font = Font(bold=True, color="174D30")
                 if cell.column in (6, 7):
                     cell.number_format = "#,##0.00"
+            fit_description_columns(sheet, header_row=2)
             prepare_cari_excel_print_layout(workbook, os.path.join(APP_DIR, "hoytas_logo.png"))
             sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
             sheet.page_setup.fitToHeight = 0
@@ -4795,7 +4871,7 @@ class HoytasApp(tk.Tk):
         ttk.Label(bar, text="Gelir / Gider Kayıtları", font=("Segoe UI", 16, "bold")).pack(side="left")
         ttk.Button(bar, text="Yeni Hareket Ekle", command=self.add_hareket).pack(side="right")
         self.hareket_tree = self._tree(self.hareket_tab, ("id","tarih","tur","kategori","cari","aciklama","tutar","odeme"),
-            ("ID","Tarih","Tür","Kategori","Cari","Açıklama","Tutar (TL)","Ödeme"), (50,95,80,105,155,185,105,90), show_id=False)
+            ("ID","Tarih","Tür","Kategori","Cari","Açıklama","Tutar (TL)","Ödeme"), (50,95,80,105,155,300,105,90), show_id=False)
         row=ttk.Frame(self.hareket_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Kaydı Düzenle",command=lambda:self.edit_selected(self.hareket_tree,"hareket")).pack(side="left")
         ttk.Button(row, text="Seçili Kaydı Sil", command=lambda: self.delete_selected(self.hareket_tree,"hareket")).pack(side="right")
@@ -4816,8 +4892,8 @@ class HoytasApp(tk.Tk):
         for title in CHEQUE_STATUS_REPORTS:
             ttk.Button(reports, text=title.removesuffix(" Dökümü") + " PDF",
                        command=lambda report=title: self.export_pdf_report(report)).pack(side="left", padx=(0, 6))
-        self.cek_tree = self._tree(self.cek_tab, ("id","yon","banka","cek_no","taraf","vade","tutar","durum"),
-            ("ID","Yön","Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Durum"), (50,100,130,120,220,110,120,110))
+        self.cek_tree = self._tree(self.cek_tab, ("id","yon","banka","cek_no","taraf","vade","tutar","durum","notlar"),
+            ("ID","Yön","Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Durum","Notlar"), (50,100,130,120,220,110,120,110,250))
         row=ttk.Frame(self.cek_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Çeki Düzenle",command=lambda:self.edit_selected(self.cek_tree,"cek")).pack(side="left")
         ttk.Button(row,text="Alınan Çekler PDF",command=lambda:self.export_pdf_report("Alınan Çekler Dökümü")).pack(side="left",padx=(8,0))
@@ -4832,7 +4908,7 @@ class HoytasApp(tk.Tk):
         rows = db.execute("""SELECT id,yon,COALESCE(banka,'') ||
             CASE WHEN COALESCE(banka_kodu,'')='' THEN '' ELSE ' (' || banka_kodu || ')' END,
             cek_no,COALESCE((SELECT unvan FROM cari WHERE cari.id=cek.cari_id),kesideci_lehtar),
-            vade,printf('%.2f',tutar),durum FROM cek ORDER BY vade,id""")
+            vade,printf('%.2f',tutar),durum,COALESCE(notlar,'') FROM cek ORDER BY vade,id""")
         view = self.cheque_view.get()
         self.fill_tree(self.cek_tree, (row for row in rows if cheque_matches_view(row[1], row[7], view)))
 
@@ -5617,6 +5693,14 @@ class HoytasApp(tk.Tk):
                         matches = [item for item in original if query in item.casefold()]
                         combo.configure(values=matches if matches else original)
                     widget.bind("<KeyRelease>", suggest_values)
+            elif kind == "entry" and key in ("aciklama", "notlar"):
+                widget = tk.Text(body, width=42, height=2, wrap="word", font=("Segoe UI", 10))
+                def newline(event):
+                    event.widget.insert("insert", "\n")
+                    return "break"
+                widget.bind("<Return>", newline)
+                widget.bind("<Tab>", lambda event: (event.widget.tk_focusNext().focus_set(), "break")[1])
+                widget.bind("<Shift-Tab>", lambda event: (event.widget.tk_focusPrev().focus_set(), "break")[1])
             elif key.lower() in ("tarih", "vade") or "GG.AA.YYYY" in label:
                 widget = DateEntry(body, width=33)
             else:
@@ -5625,6 +5709,7 @@ class HoytasApp(tk.Tk):
                 try:
                     initial_value = display_date(initial[key]) if key.lower() in ("tarih", "vade") else str(initial[key])
                     if isinstance(widget, ttk.Combobox): widget.set(initial_value)
+                    elif isinstance(widget, tk.Text): widget.insert("1.0", initial_value)
                     else: widget.insert(0, initial_value)
                 except tk.TclError: pass
             widget.grid(row=r, column=1, pady=5)
@@ -5686,7 +5771,8 @@ class HoytasApp(tk.Tk):
                     values[key] = ""
                     continue
                 values[key] = ("" if withholding_widgets is not None and key == "kod"
-                               and entries["tur"].get() == "Normal" else widget.get().strip())
+                               and entries["tur"].get() == "Normal" else
+                               (widget.get("1.0", "end-1c") if isinstance(widget, tk.Text) else widget.get()).strip())
                 if key.lower() in ("tarih", "vade") and values[key]:
                     try: values[key] = normalize_date(values[key])
                     except ValueError:
@@ -7197,7 +7283,7 @@ class HoytasApp(tk.Tk):
                 FROM beton_satis b LEFT JOIN cari c ON c.id=b.cari_id LEFT JOIN santiye s ON s.id=b.santiye_id ORDER BY b.tarih ASC,b.id ASC""").fetchall()
             beton_display = []
             for b in beton_rows:
-                detail = format_beton_aciklama(b[3],b[4],b[5],b[6],b[7],b[10],b[9],b[8],b[11])
+                detail = concrete_note(b[9], price=b[5])
                 beton_display.append((b[0],b[1],(b[2] + (" / " + b[10] if b[10] else "")),b[3],format_m3(b[4]),f"{safe_float(b[5]):,.2f}",f"{safe_float(b[6]):,.2f}" if safe_float(b[6]) else "Yok",f"{b[11]:,.2f}" if b[11] else "-",f"{safe_float(b[7]):,.2f}",b[8],detail))
             self.fill_tree(self.beton_tree, beton_display)
             if hasattr(self, "santiye_tree"):
@@ -7212,11 +7298,11 @@ class HoytasApp(tk.Tk):
                 printf('%.2f',f.tevkifat_tutar),printf('%.2f',f.tahsil_edilecek),
                 printf('%.2f',f.odenen),printf('%.2f',f.tahsil_edilecek-f.odenen),
                 CASE WHEN f.tahsil_edilecek-f.odenen<=0.005 THEN 'Tahsil edildi'
-                     WHEN f.odenen>0 THEN 'Kısmi tahsilat' ELSE 'Tahsil edilmedi' END
+                     WHEN f.odenen>0 THEN 'Kısmi tahsilat' ELSE 'Tahsil edilmedi' END,COALESCE(f.aciklama,'')
                 FROM fatura f LEFT JOIN cari c ON c.id=f.cari_id ORDER BY f.tarih ASC,f.id ASC""").fetchall())
         if page is None or page == str(self.gelen_fatura_tab):
             if hasattr(self,"gelen_fatura_tree"):
-                self.fill_tree(self.gelen_fatura_tree,c.execute("SELECT gf.id,gf.tarih,COALESCE(gf.vade,''),COALESCE(c.unvan,''),gf.belge_no,printf('%.2f',gf.ara_toplam),printf('%.2f',gf.kdv_tutar),printf('%.2f',gf.genel_toplam),printf('%.2f',gf.odenen),printf('%.2f',gf.genel_toplam-gf.odenen),gf.durum FROM gelen_fatura gf LEFT JOIN cari c ON c.id=gf.cari_id ORDER BY CASE WHEN gf.vade IS NULL OR gf.vade='' THEN gf.tarih ELSE gf.vade END ASC,gf.id ASC").fetchall())
+                self.fill_tree(self.gelen_fatura_tree,c.execute("SELECT gf.id,gf.tarih,COALESCE(gf.vade,''),COALESCE(c.unvan,''),gf.belge_no,printf('%.2f',gf.ara_toplam),printf('%.2f',gf.kdv_tutar),printf('%.2f',gf.genel_toplam),printf('%.2f',gf.odenen),printf('%.2f',gf.genel_toplam-gf.odenen),gf.durum,COALESCE(gf.aciklama,'') FROM gelen_fatura gf LEFT JOIN cari c ON c.id=gf.cari_id ORDER BY CASE WHEN gf.vade IS NULL OR gf.vade='' THEN gf.tarih ELSE gf.vade END ASC,gf.id ASC").fetchall())
         if page is None or page == str(self.kasa_tab):
             if hasattr(self, "kasa_tree"):
                 self.fill_tree(self.kasa_tree,c.execute("SELECT id,tarih,yon,kaynak,COALESCE(aciklama,''),printf('%.2f',tutar),COALESCE(kullanici,'') FROM nakit_kasa ORDER BY tarih ASC,id ASC").fetchall())
@@ -7527,7 +7613,7 @@ class HoytasApp(tk.Tk):
                 story.append(Paragraph(f"<b>Cari:</b> {escape(cari[0])} &nbsp;&nbsp; <b>Telefon:</b> {escape(cari[1] or '-')}",normal))
                 rows=[["Tarih","Beton Cinsi","Miktar (m³)","Birim Fiyat (TL)","Pompa (TL)","Mikser Nakliye (TL)","Toplam (TL)","Ödeme Durumu","Şantiye","Açıklama"]]
                 for r in sales:
-                    rows.append([display_date(r[0]),r[1],format_m3(r[2]),f"{r[3]:,.2f}",f"{r[4]:,.2f}" if r[4] else "-",f"{r[9]:,.2f}" if r[9] else "-",f"{r[5]:,.2f}",r[6],Paragraph(escape(r[7] or '-'),normal),Paragraph(escape(r[8]),normal)])
+                    rows.append([display_date(r[0]),r[1],format_m3(r[2]),f"{r[3]:,.2f}",f"{r[4]:,.2f}" if r[4] else "-",f"{r[9]:,.2f}" if r[9] else "-",f"{r[5]:,.2f}",r[6],Paragraph(escape(r[7] or '-'),normal),concrete_note(r[8], price=r[3])])
                 total_m3=sum(safe_float(r[2] or 0) for r in sales); total_amount=sum(safe_float(r[5] or 0) for r in sales)
                 rows.append(["GENEL TOPLAM","",f"{format_m3(total_m3)} m³","",f"{sum(r[4] for r in sales):,.2f}",
                              f"{sum(r[9] for r in sales):,.2f}",f"{total_amount:,.2f}","","",f"{len(sales)} satış"])
@@ -7574,7 +7660,7 @@ class HoytasApp(tk.Tk):
             elif report_type=="Gelir-Gider Raporu":
                 rows=[["Tarih","Tür","Kategori","Cari","Açıklama","Ödeme","Tutar (TL)"]]
                 for r in c.execute("SELECT h.tarih,h.tur,h.kategori,COALESCE(c.unvan,''),COALESCE(h.aciklama,''),COALESCE(h.odeme_yontemi,''),h.tutar FROM hareket h LEFT JOIN cari c ON c.id=h.cari_id WHERE h.tur IN ('Gelir','Gider') ORDER BY h.tarih ASC,h.id ASC"):
-                    rows.append([display_date(r[0]),r[1],r[2],Paragraph(escape(r[3]),normal),Paragraph(escape(r[4]),normal),r[5],f"{r[6]:,.2f}"])
+                    rows.append([display_date(r[0]),r[1],r[2],Paragraph(escape(r[3]),normal),r[4],r[5],f"{r[6]:,.2f}"])
                 income=c.execute("SELECT COALESCE(SUM(tutar),0) FROM hareket WHERE tur='Gelir'").fetchone()[0]
                 expense=c.execute("SELECT COALESCE(SUM(tutar),0) FROM hareket WHERE tur='Gider'").fetchone()[0]
                 rows.extend([["","","","","Toplam gelir","",f"{income:,.2f}"],["","","","","Toplam gider","",f"{expense:,.2f}"],["","","","","Net","",f"{income-expense:,.2f}"]])
@@ -7587,7 +7673,7 @@ class HoytasApp(tk.Tk):
                     COALESCE(cek_no,''),COALESCE(kesideci_lehtar,''),vade,tutar,durum,COALESCE(notlar,'')
                     FROM cek ORDER BY vade,id""") if cheque_matches_view(row[0], row[7], view)]
                 for r in checks:
-                    rows.append([r[0],r[1],r[2],r[3],Paragraph(escape(r[4]),normal),display_date(r[5]),f"{r[6]:,.2f}",r[7],Paragraph(escape(r[8]),normal)])
+                    rows.append([r[0],r[1],r[2],r[3],r[4],display_date(r[5]),f"{r[6]:,.2f}",r[7],r[8]])
                 rows.append(["","","","","TOPLAM",f"{len(checks)} adet",f"{sum(r[6] for r in checks):,.2f}","",""])
             elif report_type == "Fatura Taslağı PDF":
                 invoice = c.execute("""SELECT f.tarih, f.belge_no, f.aciklama, f.miktar_m3, f.birim_fiyat,
@@ -7686,15 +7772,15 @@ class HoytasApp(tk.Tk):
             elif report_type=="Gelen Alış Faturaları":
                 rows=[["Fatura Tarihi","Vade","Tedarikçi","Belge No","Açıklama","Genel Toplam (TL)","Ödenen (TL)","Kalan (TL)","Durum"]]
                 for r in c.execute("SELECT gf.tarih,COALESCE(gf.vade,''),COALESCE(c.unvan,''),gf.belge_no,COALESCE(gf.aciklama,''),gf.genel_toplam,gf.odenen,gf.genel_toplam-gf.odenen,gf.durum FROM gelen_fatura gf LEFT JOIN cari c ON c.id=gf.cari_id ORDER BY COALESCE(NULLIF(gf.vade,''),gf.tarih) ASC,gf.id ASC"):
-                    rows.append([display_date(r[0]),display_date(r[1]) if r[1] else "-",Paragraph(escape(r[2]),normal),r[3],Paragraph(escape(r[4]),normal),f"{r[5]:,.2f}",f"{r[6]:,.2f}",f"{r[7]:,.2f}",r[8]])
+                    rows.append([display_date(r[0]),display_date(r[1]) if r[1] else "-",Paragraph(escape(r[2]),normal),r[3],r[4],f"{r[5]:,.2f}",f"{r[6]:,.2f}",f"{r[7]:,.2f}",r[8]])
                 totals=c.execute("SELECT COALESCE(SUM(genel_toplam),0),COALESCE(SUM(odenen),0),COALESCE(SUM(genel_toplam-odenen),0) FROM gelen_fatura").fetchone()
                 rows.append(["","","","","TOPLAM",f"{totals[0]:,.2f}",f"{totals[1]:,.2f}",f"{totals[2]:,.2f}",""])
             elif report_type=="Kasa ve Banka Raporu":
                 rows=[["Tarih","Hesap Türü","Banka/Kaynak","İşlem","Açıklama","Giriş (TL)","Çıkış (TL)"]]
                 for r in c.execute("SELECT tarih,'Nakit Kasa',kaynak,yon,COALESCE(aciklama,''),tutar FROM nakit_kasa ORDER BY tarih ASC,id ASC"):
-                    rows.append([display_date(r[0]),r[1],r[2],r[3],Paragraph(escape(r[4]),normal),f"{r[5]:,.2f}" if r[3]=="Para Girişi" else "-",f"{r[5]:,.2f}" if r[3]!="Para Girişi" else "-"])
+                    rows.append([display_date(r[0]),r[1],r[2],r[3],r[4],f"{r[5]:,.2f}" if r[3]=="Para Girişi" else "-",f"{r[5]:,.2f}" if r[3]!="Para Girişi" else "-"])
                 for r in c.execute("SELECT tarih,'Banka',banka,yon,COALESCE(aciklama,''),tutar FROM banka_hareket ORDER BY tarih ASC,id ASC"):
-                    rows.append([display_date(r[0]),r[1],r[2],r[3],Paragraph(escape(r[4]),normal),f"{r[5]:,.2f}" if r[3]=="Para Girişi" else "-",f"{r[5]:,.2f}" if r[3]!="Para Girişi" else "-"])
+                    rows.append([display_date(r[0]),r[1],r[2],r[3],r[4],f"{r[5]:,.2f}" if r[3]=="Para Girişi" else "-",f"{r[5]:,.2f}" if r[3]!="Para Girişi" else "-"])
                 totals=c.execute("SELECT COALESCE(SUM(CASE WHEN yon='Para Girişi' THEN tutar ELSE 0 END),0),COALESCE(SUM(CASE WHEN yon='Para Çıkışı' THEN tutar ELSE 0 END),0) FROM nakit_kasa").fetchone()
                 bt=c.execute("SELECT COALESCE(SUM(CASE WHEN yon='Para Girişi' THEN tutar ELSE 0 END),0),COALESCE(SUM(CASE WHEN yon='Para Çıkışı' THEN tutar ELSE 0 END),0) FROM banka_hareket").fetchone()
                 rows.append(["","","","","TOPLAM GİRİŞ",f"{totals[0]+bt[0]:,.2f}",""])
@@ -7702,8 +7788,8 @@ class HoytasApp(tk.Tk):
             elif report_type in ("Beton Satış Raporu", "Beton Satışları Dökümü"):
                 rows=[["Tarih","Müşteri","Beton Cinsi","Miktar (m³)","Birim Fiyat","Pompa Ücreti","Mikser Nakliye (TL)","Toplam (TL)","Ödeme Durumu","Açıklama"]]
                 for r in c.execute("SELECT b.tarih,COALESCE(c.unvan,''),COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,b.odeme_durumu,COALESCE(b.aciklama,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN cari c ON c.id=b.cari_id LEFT JOIN santiye s ON s.id=b.santiye_id ORDER BY b.tarih ASC,b.id ASC"):
-                    detail = format_beton_aciklama(r[2],r[3],r[4],r[5],r[6],r[9],r[8],r[7],r[10])
-                    rows.append([display_date(r[0]),Paragraph(escape(r[1]),normal),r[2],format_m3(r[3]),f"{r[4]:,.2f}",f"{r[5]:,.2f}" if r[5] else "Yok",f"{r[10]:,.2f}" if r[10] else "-",f"{r[6]:,.2f}",r[7],Paragraph(escape(detail),normal)])
+                    detail = concrete_note(r[8], r[9], price=r[4])
+                    rows.append([display_date(r[0]),Paragraph(escape(r[1]),normal),r[2],format_m3(r[3]),f"{r[4]:,.2f}",f"{r[5]:,.2f}" if r[5] else "Yok",f"{r[10]:,.2f}" if r[10] else "-",f"{r[6]:,.2f}",r[7],detail])
                 total=c.execute("SELECT COALESCE(SUM(miktar_m3),0),COALESCE(SUM(toplam),0),COUNT(*),COALESCE(SUM(pompa_ucreti),0),COALESCE(SUM(mikser_nakliye_ucreti),0) FROM beton_satis").fetchone()
                 rows.append(["","GENEL TOPLAM","",f"{format_m3(total[0])} m³","",f"{total[3]:,.2f}",
                              f"{total[4]:,.2f}",f"{total[1]:,.2f}","",""])
@@ -7765,10 +7851,10 @@ class HoytasApp(tk.Tk):
             "Alınan Çekler Dökümü": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
             "Verilen Çekler Dökümü": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
             **{title: [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35] for title in CHEQUE_STATUS_REPORTS},
-            "Cari Hareket Dökümü": [0.8, 0.8, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0],
-            "Cari Beton Satış Dökümü": [0.75, 0.9, 0.75, 0.9, 0.75, 0.85, 0.9, 1.0, 1.0, 1.6],
-            "Beton Satış Raporu": [0.78, 1.45, 0.90, 0.70, 0.90, 0.85, 0.85, 1.00, 1.05, 1.45],
-            "Beton Satışları Dökümü": [0.78, 1.45, 0.90, 0.70, 0.90, 0.85, 0.85, 1.00, 1.05, 1.45],
+            "Cari Hareket Dökümü": [0.8, 0.7, 0.9, 3.0, 0.9, 1.0, 1.15, 1.2],
+            "Cari Beton Satış Dökümü": [0.8, 0.75, 0.75, 0.9, 0.8, 0.85, 0.95, 0.9, 1.15, 2.1],
+            "Beton Satış Raporu": [0.8, 1.4, 0.75, 0.75, 0.9, 0.85, 0.85, 1.0, 0.95, 2.1],
+            "Beton Satışları Dökümü": [0.8, 1.4, 0.75, 0.75, 0.9, 0.85, 0.85, 1.0, 0.95, 2.1],
             "Fatura Taslağı PDF": [0.45, 2.20, 0.85, 1.20, 0.80, 1.35],
             "Gelen Alış Faturaları": [0.85, 0.85, 1.45, 1.05, 1.55, 1.00, 1.00, 1.00, 0.95],
             "Kasa ve Banka Raporu": [0.85, 1.00, 1.15, 1.05, 2.10, 1.00, 1.00],
@@ -7780,13 +7866,20 @@ class HoytasApp(tk.Tk):
             width_ratios = [1.0, 0.8, 1.3, 3.0, 1.2, 1.0, 1.0, 1.35]
         col_count = max(1, max(len(r) for r in wrapped_rows))
         if not width_ratios or len(width_ratios) != col_count:
-            width_ratios = [1.0] * col_count
+            # Printed filtered lists derive widths from visible headings, not equal columns.
+            width_ratios = []
+            for heading in rows[0]:
+                label = str(heading).casefold()
+                width_ratios.append(2.8 if any(word in label for word in ("açıklama", "notlar"))
+                                    else 1.55 if any(word in label for word in ("cari", "müşteri", "tedarikçi", "şantiye"))
+                                    else 1.0)
+        width_ratios = (width_ratios + [1.0] * col_count)[:col_count]
         ratio_sum = sum(width_ratios)
         col_widths = [page_width * ratio / ratio_sum for ratio in width_ratios]
         # Başlık satırı yalnızca ilk sayfada görünür; her sayfada tarih/tür satırı
         # tekrar etmez ve tablo sütunları sayfa genişliğinin dışına taşmaz.
         compact_debt_pdf = report_type.startswith("Güncel Borç Dökümü - ")
-        table=Table(wrapped_rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT", splitByRow=1)
+        table=Table(wrapped_rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT", splitByRow=1, splitInRow=1)
         header_bg=colors.HexColor("#174D30")
         header_fg=colors.white
         alternate=colors.HexColor("#F4F8EF")
@@ -7934,7 +8027,9 @@ class HoytasApp(tk.Tk):
                         ws.cell(row=8, column=idx, value=value)
                     for ridx, row in enumerate(cur.fetchall(), 9):
                         for cidx, value in enumerate(row, 1):
-                            ws.cell(row=ridx, column=cidx, value=value)
+                            cell = ws.cell(row=ridx, column=cidx, value=value)
+                            if cell.data_type == "f":
+                                cell.data_type = "s"
                     ws.freeze_panes = "A9"
                     ws.auto_filter.ref = f"A8:{get_column_letter(max(1,len(headers)))}{max(8,ws.max_row)}"
                     for cell in ws[8]:
@@ -7946,6 +8041,7 @@ class HoytasApp(tk.Tk):
                         letter = get_column_letter(col[0].column)
                         max_len = max((len(str(cell.value or "")) for cell in col[:300]), default=10)
                         ws.column_dimensions[letter].width = min(max(max_len + 2, 12), 38)
+                    fit_description_columns(ws, header_row=8)
             # Cari bazında toplam beton m³: Excel raporunda ayrı, kolay bulunur özet.
             ws_m3 = wb.create_sheet("Cari Beton m3 Özeti")
             ws_m3.append(["Cari Ünvan", "Toplam Beton Satışı (m³)", "Satış Tutarı (TL)"])
