@@ -1,0 +1,8 @@
+HOYTAŞ v174 — Ekranda görünmeyen işlem düğmeleri
+
+Beton satışı ve cari tahsilat Kaydet/İptal düğmeleri üstte sabit.
+Ortak kayıt formu düğmeleri üstte, uzun form alanları kaydırılabilir.
+Windows pencere boyutu, görev çubuğu hariç gerçek monitör çalışma alanına göre belirlenir.
+Puantaj Kaydet/İptal/Günü Sil ve Excel önizleme Kaydet/Vazgeç kontrolleri üstte.
+Kayıtlar, DB şeması ve senkronizasyon mantığı değişmedi.
+Windows küçük pencere ve yüksek ölçek testleri eklendi.
