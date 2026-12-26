@@ -1,0 +1,6 @@
+HOYTAŞ v177
+- EDM PDF satış faturalarını mevcut cariye yalnızca belge arşivi olarak kaydetme.
+- Fatura numarası, ETTN, vergi numarası, toplam ve tevkifat kontrolü. Tanınan malzeme satırları arşiv açıklamasında.
+- Orijinal PDF saklanır. Cari borcu, hareket, beton satışı ve tahsilat otomatik değiştirilmez.
+- Bu sürüm metin tabanlı EDM PDF içindir; XML ve otomatik muhasebeleştirme kapsam dışıdır.
+- Veritabanı şeması değişmez.
