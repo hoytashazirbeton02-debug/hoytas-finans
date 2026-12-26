@@ -1,0 +1,37 @@
+name: v175 visual preview (no publish)
+on:
+  push:
+    branches: [preview-v175]
+    paths:
+      - '.github/workflows/preview-v175.yml'
+      - 'preview_v175.py'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pillow pypdf
+      - name: Capture isolated preview
+        shell: pwsh
+        run: |
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python preview_v175.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HOYTAS-v175-preview
+          path: preview/*.png
+      - name: Verify full screen and pinned controls
+        shell: pwsh
+        run: |
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v174_window_layout.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v173_transaction_forms.py --desktop
