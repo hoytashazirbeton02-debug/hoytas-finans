@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -22,6 +22,9 @@ on:
       - 'test_v174_window_layout.py'
       - 'edm_import.py'
       - 'test_v177_edm.py'
+      - 'hybrid_invoice_form.py'
+      - 'hybrid_report_style.py'
+      - 'test_v178_presentation.py'
       - 'hybrid_windows_icon.py'
       - 'hybrid_shortcut_setup.py'
       - 'HOYTAS_Dogrudan_Kisayol.vbs'
@@ -137,11 +140,17 @@ jobs:
           Remove-Item Env:HOYTAS_HYBRID_CAPTURE
           Remove-Item Env:HOYTAS_PROFILE_DIR
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v178_presentation.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest test_v178_presentation -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:HOYTAS_PROFILE_DIR
           python -m unittest test_v177_edm -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -q
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177' || github.ref == 'refs/heads/release-v178'
     needs: windows-tests
     runs-on: ubuntu-latest
     steps:
