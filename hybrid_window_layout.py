@@ -61,9 +61,18 @@ def fit_work_area(window, parent=None):
         try:
             # Let Windows/DWM maximize to the monitor work area, including the
             # correct hidden border and titlebar. Do not create artificial gaps.
+            # Tk/Windows gives transient (owned tool) windows a restricted
+            # native frame that cannot truly maximize. Work windows use an
+            # ordinary resizable frame. Tk's grab remains the modal guard.
+            if parent is not None:
+                if window.transient():
+                    window.transient("")
+                window.resizable(True, True)
+                window.update_idletasks()
+                window.lift()
             window.state("zoomed")
             window.update_idletasks()
-            if (parent is None and window.state() == "zoomed") or client_fills_work_area(window):
+            if window.state() == "zoomed":
                 return
         except (OSError, AttributeError, tk.TclError, ValueError):
             pass

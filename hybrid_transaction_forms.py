@@ -106,14 +106,14 @@ class TransactionForm:
                  font=("Segoe UI", 14, "bold")).pack(side="left")
         tk.Label(head, text="Beton Satışları" if sale else "Cari Hesaplar", bg=DARK,
                  fg="#C5DECE", font=("Segoe UI", 10)).pack(side="right")
-        # Fixed actions at the TOP, not beside the taskbar or in the scrolling content.
+        # Reserve the bottom footer BEFORE the expanding viewport. It never scrolls.
         actions = tk.Frame(win, bg=WHITE, padx=16, pady=6, highlightbackground=BORDER, highlightthickness=1)
-        actions.pack(side="top", fill="x")
+        actions.pack(side="bottom", fill="x")
         self.action_bar = actions
         self.save_button = self.button(actions, "Satışı Kaydet" if sale else "Tahsilatı Kaydet", self.save, primary=True)
-        self.save_button.pack(side="left", padx=(0, 8))
         self.cancel_button = self.button(actions, "İptal", self.close)
-        self.cancel_button.pack(side="left")
+        self.cancel_button.pack(side="right")
+        self.save_button.pack(side="right", padx=(0, 8))
         tk.Label(actions, text="Ctrl+Enter: Kaydet   •   Esc: İptal",
                  bg=WHITE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(14, 0))
 
@@ -243,8 +243,11 @@ class TransactionForm:
 
     def fixed(self, parent, label, text, row, col):
         frame = self.box(parent, label, row, col)
-        var = tk.StringVar(frame, value=text)
-        ttk.Entry(frame, textvariable=var, state="readonly").pack(fill="x", pady=(3, 0))
+        entry = ttk.Entry(frame)
+        entry.insert(0, text)
+        entry.configure(state="readonly")
+        entry.pack(fill="x", pady=(3, 0))
+        self.customer_display = entry
 
     def field(self, parent, key, row, col, span=1, label=None):
         if key not in self.field_specs:

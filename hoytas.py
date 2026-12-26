@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 175
+APP_VERSION = 176
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -5641,13 +5641,14 @@ class HoytasApp(tk.Tk):
             from hybrid_transaction_forms import show_transaction_form
             return show_transaction_form(self, title, fields, initial, sys.modules[__name__],
                                          sale=title == "Yeni Beton Satışı")
+        previous_grab = self.grab_current()
         win = workspace_window(self); win.title(title); win.transient(self); win.grab_set()
         entries = {}
         withholding_widgets = None
         payment_fields = {}
         from hybrid_window_layout import scrollable_form
         btns = ttk.Frame(win, padding=(12, 8))
-        btns.pack(side="top", fill="x")
+        btns.pack(side="bottom", fill="x")
         win._form_actions = btns
         body = scrollable_form(win)
         if title == "Avans Mahsup Et":
@@ -5788,14 +5789,17 @@ class HoytasApp(tk.Tk):
                         return messagebox.showerror("Hatalı tarih", "Tarihi GG.AA.YYYY biçiminde yazın. Örnek: 26.10.2026", parent=win)
             result.update(values)
             win.destroy()
-        # Eylemler kaydırılan formun DIŞINDA ve üsttedir.
+        # Eylemler kaydırılan formun DIŞINDA, sağ altta sabittir.
         win.bind("<Return>", lambda _e: save())
         win.bind("<Control-Return>", lambda _e: save())
         win.bind("<Escape>", lambda _e: win.destroy())
-        ttk.Button(btns, text="Kaydet", command=save).pack(side="left", padx=4)
-        ttk.Button(btns, text="İptal", command=win.destroy).pack(side="left")
+        ttk.Button(btns, text="İptal", command=win.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(btns, text="Kaydet", command=save).pack(side="right", padx=4)
         ttk.Label(btns, text=title, font=("Segoe UI", 11, "bold")).pack(side="left", padx=14)
         self.wait_window(win)
+        if previous_grab is not None and previous_grab.winfo_exists():
+            previous_grab.grab_set()
+            previous_grab.lift()
         return result if result else None
 
     def _double_click_edit(self, tree):

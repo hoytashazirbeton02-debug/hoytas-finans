@@ -9,22 +9,8 @@ import hoytas as h
 
 def verify_work_area(window):
     if os.name == "nt":
-        if window.state() == "zoomed":
-            assert client_fills_work_area(window), client_work_area(window)
-            return
-        import ctypes
-        from ctypes import wintypes
-        user32, hwnd, work = windows_work_area(window)
-        user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
-        user32.GetWindowRect.restype = wintypes.BOOL
-        rect = wintypes.RECT()
-        assert user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        left, top, right, bottom = work
-        # Outer Win32 bounds, including non-client borders, must fit the usable monitor.
-        assert left <= rect.left < rect.right <= right, (rect.left, rect.right, work)
-        assert top <= rect.top < rect.bottom <= bottom, (rect.top, rect.bottom, work)
-        assert rect.right-rect.left >= (right-left)*.9
-        assert rect.bottom-rect.top >= (bottom-top)*.9
+        assert window.state() == "zoomed", (window.state(), client_work_area(window))
+        assert client_fills_work_area(window), client_work_area(window)
 
 
 def assert_visible(widget, window):
@@ -33,7 +19,8 @@ def assert_visible(widget, window):
     x, y = widget.winfo_rootx()-window.winfo_rootx(), widget.winfo_rooty()-window.winfo_rooty()
     assert 0 <= x and x+widget.winfo_width() <= window.winfo_width(), (x, widget.winfo_width(), window.winfo_width())
     assert 0 <= y and y+widget.winfo_height() <= window.winfo_height(), (y, widget.winfo_height(), window.winfo_height())
-    assert y < 160, (y, "Actions must be near the top, not at the bottom")
+    assert window.winfo_height() - (y+widget.winfo_height()) <= 40, (y, "Actions must be at the bottom")
+    assert x >= window.winfo_width() * .45, (x, "Actions must be on the right")
 
 
 def desktop():
@@ -59,7 +46,9 @@ def desktop():
             win.geometry("800x500+20+20")
             win.update()
             assert win.winfo_height() <= 520
-            save, cancel = [w for w in win._form_actions.winfo_children() if isinstance(w,ttk.Button)]
+            buttons = {w.cget("text"):w for w in win._form_actions.winfo_children() if isinstance(w,ttk.Button)}
+            save, cancel = buttons["Kaydet"], buttons["İptal"]
+            assert win.grab_current() == win
             assert_visible(save,win)
             assert_visible(cancel,win)
             assert win._form_canvas.yview()[1] < 1

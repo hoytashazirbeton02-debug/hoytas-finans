@@ -112,6 +112,8 @@ def desktop(cid):
             form = win._transaction_form
             try:
                 verify_work_area(win)
+                assert form.customer_display.get() == "Test Yapı"
+                assert win.grab_current() == win
                 win.state("normal")
                 win.geometry("800x500+20+20")
                 win.update()

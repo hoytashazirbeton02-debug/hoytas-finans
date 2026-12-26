@@ -1,0 +1,5 @@
+HOYTAŞ v176
+- Çalışma pencereleri gerçek Windows tam ekran boyutunda, görev çubuğu korunarak açılır.
+- Kaydet ve İptal düğmeleri formun sağ altındaki sabit işlem çubuğuna taşındı.
+- Tahsilat ekranında cari adı görünür.
+- Muhasebe verisi ve veritabanı şeması değişmez.
