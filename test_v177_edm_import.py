@@ -27,6 +27,11 @@ def verify():
     inv=parse_xml(XML)
     assert (inv.m3,inv.base,inv.payable)==(Decimal(10),3000000,3600000)
     assert totals(30000,20,Decimal(".4"))==(3000000,600000,3600000,240000,3360000)
+    # Arithmetic reproduced from an example invoice photo; synthetic XML, not original EDM document.
+    example_xml=XML.replace(b'>10</cbc:InvoicedQuantity>',b'>20</cbc:InvoicedQuantity>').replace(b'>3000</cbc:PriceAmount>',b'>3541.67</cbc:PriceAmount>').replace(b'>30000</cbc:',b'>70833.40</cbc:').replace(b'>6000</cbc:TaxAmount>',b'>14166.68</cbc:TaxAmount>').replace(b'>36000</cbc:',b'>85000.08</cbc:')
+    example=parse_xml(example_xml)
+    assert (example.m3,example.base,example.vat,example.payable)==(Decimal(20),7083340,1416668,8500008)
+    assert totals(Decimal(20)*Decimal("3541.67"),20)==(7083340,1416668,8500008,0,8500008)
     xml2=XML.replace(b">SATIS<",b">TEVKIFAT<").replace(b">36000</cbc:PayableAmount>",b">33600</cbc:PayableAmount>").replace(b"<cac:LegalMonetaryTotal>",b'<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="TRY">2400</cbc:TaxAmount></cac:WithholdingTaxTotal><cac:LegalMonetaryTotal>')
     assert parse_xml(xml2).withheld==240000
     fails(lambda:parse_xml(XML.replace(b"36000</cbc:PayableAmount>",b"36001</cbc:PayableAmount>")))
