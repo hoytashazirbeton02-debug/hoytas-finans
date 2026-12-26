@@ -40,7 +40,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 173
+APP_VERSION = 174
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -60,7 +60,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -146,19 +146,17 @@ def prepare_cari_excel_print_layout(workbook, logo_path):
 
 
 def workspace_window(parent):
-    """Open a resizable work window at screen size, with native maximize on Windows."""
+    """Open a resizable work window inside the monitor area, excluding the taskbar."""
+    from hybrid_window_layout import fit_work_area, reserve_window_rows
     window = tk.Toplevel(parent)
 
-    def maximize():
+    def arrange():
         if not window.winfo_exists():
             return
-        try:
-            window.state("zoomed")
-        except tk.TclError:
-            window.geometry(f"{window.winfo_screenwidth()}x{window.winfo_screenheight()}+0+0")
-            window.attributes("-zoomed", True)
+        reserve_window_rows(window)
+        fit_work_area(window, parent)
 
-    window.after_idle(maximize)
+    window.after_idle(arrange)
     return window
 
 
@@ -1696,7 +1694,8 @@ class HoytasApp(tk.Tk):
         if self.membership_client is not None:
             self.deiconify()
         if os.name == "nt":
-            self.state("zoomed")
+            from hybrid_window_layout import fit_work_area
+            fit_work_area(self)
         # Sunucu tanımlıysa açılışta sessizce yeni sürüm kontrolü yap.
         self._last_user_activity = time.monotonic()
         for event in ("<KeyPress>", "<ButtonPress>", "<MouseWheel>"):
@@ -3085,8 +3084,8 @@ class HoytasApp(tk.Tk):
         value = "\n\n".join(f"{tree.heading(col, 'text')}:\n{tree.set(selected[0], col) or '—'}" for col in columns)
         view.insert("1.0", value)
         view.configure(state="disabled")
-        buttons = ttk.Frame(window, padding=(12, 0, 12, 12))
-        buttons.pack(fill="x")
+        buttons = ttk.Frame(window, padding=(12, 6, 12, 6))
+        buttons.pack(fill="x", before=body)
         def copy_note():
             window.clipboard_clear()
             window.clipboard_append(value)
@@ -3913,10 +3912,10 @@ class HoytasApp(tk.Tk):
             approved = True
             window.destroy()
 
-        buttons = ttk.Frame(window, padding=(10, 0, 10, 10))
-        buttons.pack(fill="x")
-        ttk.Button(buttons, text="Excel Kaydet", command=approve).pack(side="right")
-        ttk.Button(buttons, text="Vazgeç", command=window.destroy).pack(side="right", padx=6)
+        buttons = ttk.Frame(window, padding=(10, 6, 10, 6))
+        buttons.pack(fill="x", before=notebook)
+        ttk.Button(buttons, text="Excel Kaydet", command=approve).pack(side="left")
+        ttk.Button(buttons, text="Vazgeç", command=window.destroy).pack(side="left", padx=6)
         window.bind("<Escape>", lambda _event: window.destroy())
         previous = self.grab_current()
         window.grab_set()
@@ -5442,11 +5441,11 @@ class HoytasApp(tk.Tk):
         ttk.Button(navigation, text="Sonraki Hafta ›", command=lambda: move_week(1)).pack(side="right")
         ttk.Label(navigation, textvariable=period_label, font=("Segoe UI", 12, "bold")).pack()
         save_button = ttk.Button(panel, text="Kaydet", command=record)
-        save_button.pack(fill="x")
+        save_button.pack(fill="x", before=fields)
         delete_button = ttk.Button(panel, text="Günü Sil", command=lambda: (
             messagebox.askyesno("Puantaj", "Günlük kayıt silinsin mi?", parent=win) and record(True)))
-        delete_button.pack(fill="x", pady=5)
-        ttk.Button(panel, text="İptal", command=lambda: selected and choose(*selected)).pack(fill="x")
+        delete_button.pack(fill="x", pady=5, before=fields)
+        ttk.Button(panel, text="İptal", command=lambda: selected and choose(*selected)).pack(fill="x", before=fields)
         approve_button = ttk.Button(settings, text="Mesaiyi Onayla", command=approve)
         approve_button.pack(side="right")
         revoke_button = ttk.Button(settings, text="Onayı Kaldır", command=lambda: approve(True))
@@ -5646,7 +5645,11 @@ class HoytasApp(tk.Tk):
         entries = {}
         withholding_widgets = None
         payment_fields = {}
-        body = ttk.Frame(win, padding=16); body.pack(fill="both", expand=True)
+        from hybrid_window_layout import scrollable_form
+        btns = ttk.Frame(win, padding=(12, 8))
+        btns.pack(side="top", fill="x")
+        win._form_actions = btns
+        body = scrollable_form(win)
         if title == "Avans Mahsup Et":
             ttk.Label(body, text="Buraya maaştan düşülen tutarı girin. Personele ödediğiniz net tutarı Maaş Öde ile kaydedin.",
                       foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
@@ -5785,15 +5788,13 @@ class HoytasApp(tk.Tk):
                         return messagebox.showerror("Hatalı tarih", "Tarihi GG.AA.YYYY biçiminde yazın. Örnek: 26.10.2026", parent=win)
             result.update(values)
             win.destroy()
-        # Alanlar 1..len(fields) satırlarında; düğmeler ayrı SON satırda olmalı.
-        # Önceki sürümde row=len(fields) son alanla çakışıyordu.
-        btns = ttk.Frame(body)
-        btns.grid(row=len(fields) + (2 if withholding_widgets else 1), column=0, columnspan=3,
-                  sticky="e", pady=(16, 2))
+        # Eylemler kaydırılan formun DIŞINDA ve üsttedir.
         win.bind("<Return>", lambda _e: save())
+        win.bind("<Control-Return>", lambda _e: save())
         win.bind("<Escape>", lambda _e: win.destroy())
         ttk.Button(btns, text="Kaydet", command=save).pack(side="left", padx=4)
         ttk.Button(btns, text="İptal", command=win.destroy).pack(side="left")
+        ttk.Label(btns, text=title, font=("Segoe UI", 11, "bold")).pack(side="left", padx=14)
         self.wait_window(win)
         return result if result else None
 
