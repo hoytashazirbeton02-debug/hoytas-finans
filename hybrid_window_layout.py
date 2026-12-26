@@ -36,11 +36,37 @@ def safe_outer_rect(work, margin=6):
     return left+margin, top+margin, right-margin, bottom-margin
 
 
+def client_work_area(window):
+    """Client bounds, in Tk/Win32 screen coordinates (not invisible resize borders)."""
+    _, _, work = windows_work_area(window)
+    x, y = window.winfo_rootx(), window.winfo_rooty()
+    return work, (x, y, x+window.winfo_width(), y+window.winfo_height())
+
+
+def client_fills_work_area(window):
+    work, client = client_work_area(window)
+    l,t,r,b = work
+    cl,ct,cr,cb = client
+    # Native maximized windows have invisible outer resizing borders. Their
+    # visible client is what must fit, with no desktop showing at the sides.
+    return (window.state() == "zoomed" and abs(cl-l) <= 2 and abs(cr-r) <= 2
+            and ct >= t-2 and abs(cb-b) <= 2 and cb-ct >= (b-t)*.82)
+
+
 def fit_work_area(window, parent=None):
-    """Fit the entire *outer* window on the active monitor, independent of Tk DPI sizing."""
+    """Prefer true Windows maximize; use the safe work-area fallback only if needed."""
     if not window.winfo_exists():
         return
     if os.name == "nt":
+        try:
+            # Let Windows/DWM maximize to the monitor work area, including the
+            # correct hidden border and titlebar. Do not create artificial gaps.
+            window.state("zoomed")
+            window.update_idletasks()
+            if (parent is None and window.state() == "zoomed") or client_fills_work_area(window):
+                return
+        except (OSError, AttributeError, tk.TclError, ValueError):
+            pass
         try:
             import ctypes
             from ctypes import wintypes
