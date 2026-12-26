@@ -1,7 +1,7 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178, release-v179]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
@@ -25,6 +25,11 @@ on:
       - 'hybrid_invoice_form.py'
       - 'hybrid_report_style.py'
       - 'test_v178_presentation.py'
+      - 'test_v179_debt_scope.py'
+      - 'test_hybrid_desktop_capture.py'
+      - 'test_v82_integrity.py'
+      - 'test_v83_upgrade_rehearsal.py'
+      - 'requirements-relay.txt'
       - 'hybrid_windows_icon.py'
       - 'hybrid_shortcut_setup.py'
       - 'HOYTAS_Dogrudan_Kisayol.vbs'
@@ -145,13 +150,49 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest test_v178_presentation -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_v179_debt_scope.py --desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest test_v179_debt_scope -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item Env:HOYTAS_PROFILE_DIR
           python -m unittest test_v177_edm -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -q
+  postgres-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hoytas_test
+          POSTGRES_PASSWORD: isolated_test_only
+          POSTGRES_DB: hoytas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hoytas_test -d hoytas_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk
+      - run: python -m pip install -r requirements.txt -r requirements-relay.txt pillow pypdf
+      - name: Test isolated PostgreSQL membership and two-way synchronization
+        env:
+          HOYTAS_TEST_POSTGRES_DSN: postgresql://hoytas_test:isolated_test_only@127.0.0.1:5432/hoytas_test
+        run: |
+          set -euo pipefail
+          export HOYTAS_PROFILE_DIR="$(mktemp -d)"
+          python -m unittest test_hybrid_desktop_capture test_hybrid_enrollment -v
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177' || github.ref == 'refs/heads/release-v178'
-    needs: windows-tests
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177' || github.ref == 'refs/heads/release-v178' || github.ref == 'refs/heads/release-v179'
+    needs: [windows-tests, postgres-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

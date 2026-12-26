@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 178
+APP_VERSION = 179
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1088,6 +1088,20 @@ def debt_list_rows(db):
 DEBT_REPORT_GROUPS = ("Firmalar", "Şahıslar", "Sınıflandırılacak")
 DEBT_REPORT_ALL = "Tüm Cariler"
 DEBT_REPORT_HEADERS = ("Cari / Beton cinsi / İşlem", "m³", "Birim fiyat (TL)", "Tutar (TL)")
+
+def scoped_debt_report(groups, group=DEBT_REPORT_ALL, search=""):
+    """Use one read-only scope for screen, PDF and XLSX; retain whole customer blocks."""
+    if group not in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
+        raise ValueError("Geçersiz cari grubu seçimi.")
+    term = normalize_search_text(search)
+    return {g: [r for r in groups[g] if not term or term in normalize_search_text(r[1])]
+            for g in DEBT_REPORT_GROUPS if group == DEBT_REPORT_ALL or g == group}
+
+def debt_report_scope(app):
+    group = app.debt_report_group.get() if hasattr(app, "debt_report_group") else DEBT_REPORT_ALL
+    search = app.debt_report_tree._search_var.get() if hasattr(app, "debt_report_tree") else ""
+    return group, search
+
 DEBT_CLASS_PATTERN = r"(?m)^\[Borç raporu: (Firma|Şahıs)\]\s*$"
 
 def debt_customer_group(name, tax_id="", notes=""):
@@ -1239,7 +1253,7 @@ def validate_debt_report(base_rows, groups):
 
 
 def debt_report_records(groups):
-    return [r for group in DEBT_REPORT_GROUPS for r in groups[group]]
+    return [r for group in DEBT_REPORT_GROUPS for r in groups.get(group, ())]
 
 
 def debt_report_rows(records):
@@ -2155,13 +2169,13 @@ class HoytasApp(tk.Tk):
         nav_items = [overview]
         nav_groups = {str(self.dashboard): overview}
         for label, frames in (
-            ("Cari", (self.cari_tab, self.borc_takip_tab, self.alisveris_cari_tab)),
+            ("Cari", (self.cari_tab, self.borc_takip_tab, self.debt_report_tab, self.alisveris_cari_tab)),
             ("Beton", (self.beton_tab, self.mastarci_tab)),
             ("Çekler", (self.cek_tab,)),
             ("Kasa ve Banka", (self.kasa_tab, self.banka_tab, self.hareket_tab)),
             ("Faturalar", (self.fatura_tab, self.gelen_fatura_tab)),
             ("Personel", (self.personel_tab, self.maas_tab)),
-            ("Diğer", (self.stok_tab, self.stok_hareket_tab, self.debt_report_tab)),
+            ("Diğer", (self.stok_tab, self.stok_hareket_tab)),
         ):
             button = self._action_menu(nav, label, [
                 (modules[frame], lambda page=frame: self._open_module(page)) for frame in frames
@@ -3260,8 +3274,10 @@ class HoytasApp(tk.Tk):
         sales_search = ""
         selected_site = "Tüm şantiyeler"
         movement_search, movement_kind = "", "Tüm hareketler"
+        movement_period = ("", "")
         if getattr(card, "_customer_id", None) == cari_id and hasattr(card, "_movement_filter"):
             movement_search, movement_kind = (variable.get() for variable in card._movement_filter)
+            movement_period = getattr(card, "_movement_period", ("", ""))
         if getattr(card, "_customer_id", None) == cari_id and hasattr(card, "_sales_filter"):
             sales_search, selected_site = (variable.get() for variable in card._sales_filter)
         for child in card.winfo_children():
@@ -3272,7 +3288,10 @@ class HoytasApp(tk.Tk):
         header_actions = ttk.Frame(top)
         header_actions.pack(fill="x", pady=(0, 4))
         ttk.Button(header_actions, text="‹ Carilere Dön", command=self._return_from_cari_card).pack(side="left")
-        name = ttk.Label(top, text=unvan, font=("Segoe UI", 21, "bold"), foreground="#174D30")
+        statement_title = ttk.Label(top, text="Cari Hesap Ekstresi", font=("Segoe UI", 10, "bold"), foreground="#174D30")
+        set_brand_logo(statement_title, max_size=28, compound="left")
+        statement_title.pack(anchor="w")
+        name = ttk.Label(top, text=unvan, font=("Segoe UI", 19, "bold"), foreground="#17354A")
         name.pack(anchor="w")
         top.bind("<Configure>", lambda event: name.configure(wraplength=max(event.width - 24, 1)))
         with connect() as c:
@@ -3307,22 +3326,29 @@ class HoytasApp(tk.Tk):
             cheque_details = {r[0]: cheque_detail_for_movement(payment_db, cari_id, r[2], r[4], r[5], r[6]) for r in moves}
         metrics = [
             ("Toplam Borç", f"{invoice_money(totals[0])} TL"),
-            ("Alınan Ödeme / Mahsup", f"{invoice_money(totals[1])} TL"),
+            ("Ödeme / Mahsup", f"{invoice_money(totals[1])} TL"),
             ("Kalan Borç", f"{invoice_money(max(balance, 0))} TL"),
-            ("Fazla Ödeme Bakiyesi", f"{invoice_money(max(-balance, 0))} TL"),
         ]
+        if balance < 0:
+            metrics.append(("Fazla Ödeme Bakiyesi", f"{invoice_money(-balance)} TL"))
         if sales:
             metrics.append(("Toplam Beton", f"{format_m3(total_m3)} m³"))
         last_activity = max((row[1] for row in (*moves, *sales)), default="")
         if last_activity:
             metrics.append(("Son Hareket", display_date(last_activity)))
+        metric_palette = {"Toplam Borç": ("#FCE4E4", "#9B1C1C"),
+                          "Ödeme / Mahsup": ("#E4F5E9", "#216438"),
+                          "Kalan Borç": ("#E3EDFA", "#17354A"),
+                          "Fazla Ödeme Bakiyesi": ("#E4F5E9", "#216438")}
         for column, (label, value) in enumerate(metrics):
             summary.columnconfigure(column, weight=1, uniform="cari")
-            metric = ttk.Frame(summary, padding=(10, 6), style="CariSummary.TFrame")
-            metric.grid(row=0, column=column, sticky="ew", padx=(0, 4))
-            ttk.Label(metric, text=label, style="CariSummary.TLabel").pack(anchor="w")
-            ttk.Label(metric, text=value, style="CariSummary.TLabel",
-                      font=("Segoe UI", 12, "bold"), foreground=("#9B1C1C" if label == "Kalan Borç" and balance > 0 else "#216438" if label == "Fazla Ödeme Bakiyesi" and balance < 0 else "#174D30")).pack(anchor="w")
+            bg, fg = metric_palette.get(label, ("#F1F4F6", "#17354A"))
+            metric = tk.Frame(summary, background=bg, padx=10, pady=7)
+            metric.grid(row=0, column=column, sticky="nsew", padx=(0, 4))
+            tk.Label(metric, text=label, background=bg, foreground=fg,
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(metric, text=value, background=bg, foreground=fg,
+                     font=("Segoe UI", 12, "bold")).pack(anchor="w")
         payment_labels = customer_payment_lines(payment_details)
         for items in (payment_labels[:3], payment_labels[3:]):
             ttk.Label(top, text="   |   ".join(f"{label}: {invoice_money(amount / 100)} TL" for label, amount in items),
@@ -3334,7 +3360,7 @@ class HoytasApp(tk.Tk):
         nb = ttk.Notebook(card, style="CariCard.TNotebook")
         nb.pack(fill="both", expand=True, padx=12, pady=(0, 6))
         mf = ttk.Frame(nb, padding=6)
-        nb.add(mf, text="Cari Hareketleri")
+        nb.add(mf, text=f"Tüm Hareketler ({len(moves)})")
         movement_actions = ttk.Frame(mf)
         movement_actions.pack(fill="x", pady=(0, 4))
         mt = self._tree(mf, ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye"),
@@ -3358,9 +3384,9 @@ class HoytasApp(tk.Tk):
                 receipt_button.pack_forget()
         mt.bind("<<TreeviewSelect>>", show_receipt_action, add="+")
         movement_output = self._action_menu(movement_actions, "Döküm Al", [
-            ("Tüm Cari Hareketleri PDF", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
-            ("Cari Hesap Ekstresi PDF", lambda: self.choose_cari_statement_pdf(cari_id)),
-            ("Cari Hesap Ekstresi Excel", lambda: self.export_single_cari_excel(cari_id, unvan, preview=True)),
+            ("Hesap Ekstresi PDF (Tümü)", lambda: self.choose_cari_statement_pdf(cari_id)),
+            ("Hesap Ekstresi Excel (Tümü)", lambda: self.export_single_cari_excel(cari_id, unvan, preview=True)),
+            ("Ayrıntılı Hareket PDF (Tümü)", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
             ("Görünen Listeyi Yazdır", lambda: self._print_tree(mt, f"{unvan} – Cari Hareketleri")),
         ])
         if moves:
@@ -3396,6 +3422,34 @@ class HoytasApp(tk.Tk):
             r[2] == filter_value.get() or
             (filter_value.get() == "Diğer kayıtlar" and r[2] not in ("Borç", "Alacak")))
         picker.bind("<<ComboboxSelected>>", lambda _event: self._apply_tree_search(mt))
+        dates = ttk.Frame(mf)
+        dates.pack(fill="x", before=toolbar, pady=(0, 3))
+        start_date = tk.StringVar(mf, value=display_date(movement_period[0]) if movement_period[0] else "")
+        end_date = tk.StringVar(mf, value=display_date(movement_period[1]) if movement_period[1] else "")
+        card._movement_period = movement_period
+        ttk.Label(dates, text="Tarih aralığı:").pack(side="left")
+        DateEntry(dates, textvariable=start_date, width=12).pack(side="left", padx=4)
+        ttk.Label(dates, text="–").pack(side="left")
+        DateEntry(dates, textvariable=end_date, width=12).pack(side="left", padx=4)
+        def apply_dates():
+            try:
+                start = normalize_date(start_date.get()) if start_date.get().strip() else ""
+                end = normalize_date(end_date.get()) if end_date.get().strip() else ""
+                if start and end and start > end:
+                    raise ValueError("Başlangıç bitişten sonra olamaz.")
+            except ValueError:
+                return messagebox.showerror("Tarih aralığı", "Geçerli GG.AA.YYYY tarihleri girin.", parent=self)
+            card._movement_period = (start, end)
+            self._apply_tree_search(mt)
+        def reset_dates():
+            start_date.set(""); end_date.set("")
+            apply_dates()
+        ttk.Button(dates, text="Uygula", command=apply_dates).pack(side="left", padx=4)
+        ttk.Button(dates, text="Tümü", command=reset_dates).pack(side="left")
+        kind_filter = mt._row_filter
+        mt._row_filter = lambda r: kind_filter(r) and (
+            not card._movement_period[0] or r[1] >= card._movement_period[0]) and (
+            not card._movement_period[1] or r[1] <= card._movement_period[1])
         movement_detail_label = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
                            wraplength=900, padding=(8, 5))
         movement_detail_label.pack(fill="x", pady=(4, 0))
@@ -3421,7 +3475,7 @@ class HoytasApp(tk.Tk):
         if not moves:
             mt._search_entry.master.pack_forget()
         sf = ttk.Frame(nb, padding=6)
-        nb.add(sf, text="Beton Satışları")
+        nb.add(sf, text=f"Beton Satışları ({len(sales)})")
         sales_total = ttk.Label(sf, font=("Segoe UI", 10, "bold"), style="CariSummary.TLabel", padding=(10, 6))
         if sales:
             sales_total.pack(side="bottom", fill="x", pady=(5, 0))
@@ -3476,7 +3530,7 @@ class HoytasApp(tk.Tk):
             sales_rows.append((r[0],r[1],r[9] or "-",r[2],format_m3(r[3]),f"{r[4]:,.2f}",f"{r[5]:,.2f}" if r[5] else "Yok",f"{r[10]:,.2f}" if r[10] else "-",f"{r[6]:,.2f}",r[7],detail))
         self.fill_tree(st, sales_rows)
         cf = ttk.Frame(nb, padding=6)
-        nb.add(cf, text="Bağlı Çekler")
+        nb.add(cf, text=f"Çekler ({len(checks)})")
         ct = self._tree(cf, ("id", "yon", "banka", "no", "vade", "tutar", "durum", "notlar"),
                         ("ID", "Yön", "Banka", "Çek No", "Vade", "Tutar TL", "Durum", "Notlar"),
                         (45, 100, 160, 140, 110, 140, 150, 250), show_id=False)
@@ -3499,7 +3553,7 @@ class HoytasApp(tk.Tk):
                 genel_toplam-odenen, durum, aciklama FROM gelen_fatura WHERE cari_id=?
                 ORDER BY 3, 2, 4""", (cari_id, cari_id)).fetchall()
         invoice_frame = ttk.Frame(nb, padding=6)
-        nb.add(invoice_frame, text="Faturalar")
+        nb.add(invoice_frame, text=f"Faturalar ({len(invoices)})")
         invoice_actions = ttk.Frame(invoice_frame)
         invoice_actions.pack(fill="x", pady=(0, 6))
         new_invoice_actions = [
@@ -3575,6 +3629,8 @@ class HoytasApp(tk.Tk):
             ("Cari Hareket Ekle", lambda: refresh_card(self.add_hareket, 0)),
         ]).pack(side="right", padx=(4, 0))
         ttk.Button(header_actions, text="Yenile", command=refresh_card).pack(side="right")
+        ttk.Button(header_actions, text="Excel Al", command=lambda:self.export_single_cari_excel(cari_id, unvan, preview=True)).pack(side="right", padx=4)
+        ttk.Button(header_actions, text="PDF Al", command=lambda:self.choose_cari_statement_pdf(cari_id)).pack(side="right")
         with connect() as audit_db:
             missing_sales, wrong_sales, ambiguous_sales = audit_beton_cari_amounts(audit_db, cari_id)
         if missing_sales or wrong_sales or ambiguous_sales:
@@ -4257,14 +4313,15 @@ class HoytasApp(tk.Tk):
         bar = ttk.Frame(self.cari_tab); bar.pack(fill="x")
         ttk.Label(bar, text="Cari Hesaplar", font=("Segoe UI", 16, "bold")).pack(side="left")
         ttk.Button(bar, text="Yeni Cari Ekle", command=self.add_cari).pack(side="right")
-        ttk.Button(bar,text="Tüm Cari Borçları Kontrol Et",command=self.bulk_cari_audit).pack(side="right",padx=6)
+        ttk.Button(bar,text="Borç Takip",command=lambda:self._open_module(self.borc_takip_tab)).pack(side="right",padx=6)
+        ttk.Button(bar,text="Borç Dökümü",command=lambda:self._open_module(self.debt_report_tab)).pack(side="right",padx=6)
         legend=ttk.Frame(self.cari_tab); legend.pack(fill="x",pady=(6,0))
         ttk.Label(legend,text="● Ödeme / mahsup kaydı olmayan borç",foreground="#9B1C1C",font=("Segoe UI",9,"bold")).pack(side="left",padx=(0,14))
         ttk.Label(legend,text="● Ödeme / mahsup kaydı olan açık borç",foreground="#8A4B08",font=("Segoe UI",9,"bold")).pack(side="left",padx=(0,14))
         ttk.Label(legend,text="● Borç kapalı",foreground="#216438",font=("Segoe UI",9,"bold")).pack(side="left")
         self.cari_tree = self._tree(self.cari_tab, ("id","tur","unvan","telefon","vergi_no","borc","alacak","bakiye"),
                                     ("ID","Tür","Ünvan","Telefon","Vergi No","Borç (TL)","Ödeme / Mahsup (TL)","Net Bakiye (TL)"),
-                                    (45,85,220,120,110,115,115,125))
+                                    (45,85,255,120,110,115,130,125), show_id=False, print_button=False)
         self.cari_search = self.cari_tree._search_var
         self.cari_search_entry = self.cari_tree._search_entry
         self.cari_arsiv_goster = tk.BooleanVar(value=False)
@@ -4281,6 +4338,7 @@ class HoytasApp(tk.Tk):
         ]).pack(side="left", padx=(0, 8))
         ttk.Button(row,text="Tahsilat Al / Cari Borcunu Düş",command=lambda: self._offer_payment_receipt("movement", self.cari_tahsilat())).pack(side="left",padx=8)
         self._action_menu(row, "Cari İşlemleri", [
+            ("Tüm Cari Borçları Kontrol Et", self.bulk_cari_audit),
             ("Arşivle / Arşivden Çıkar", self.toggle_cari_archive),
             ("Kalıcı Sil (Yönetici)", lambda: self.delete_selected(self.cari_tree, "cari")),
         ]).pack(side="right")
@@ -4289,10 +4347,12 @@ class HoytasApp(tk.Tk):
         page = self.debt_report_tab
         bar = ttk.Frame(page); bar.pack(fill="x")
         ttk.Label(bar, text="Güncel Borç Dökümü", font=("Segoe UI",16,"bold")).pack(side="left")
-        ttk.Button(bar,text="Excel Dökümü",command=self._export_detailed_debt_excel).pack(side="right")
-        ttk.Button(bar,text="PDF Dökümü",command=self._export_detailed_debt_pdf).pack(side="right",padx=5)
-        if os.name == "nt":
-            ttk.Button(bar,text="Yazdır",command=lambda:self._export_detailed_debt_pdf(print_dialog=True)).pack(side="right")
+        self._action_menu(bar, "Döküm Al", [
+            ("PDF", self._export_detailed_debt_pdf),
+            ("Excel", self._export_detailed_debt_excel),
+            ("Yazdır", lambda:self._export_detailed_debt_pdf(print_dialog=True)),
+        ]).pack(side="right")
+        ttk.Button(bar,text="Borç Takip",command=lambda:self._open_module(self.borc_takip_tab)).pack(side="right",padx=6)
         filters=ttk.Frame(page); filters.pack(fill="x",pady=6)
         self.debt_report_group=tk.StringVar(value=DEBT_REPORT_ALL)
         for group in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
@@ -4317,7 +4377,7 @@ class HoytasApp(tk.Tk):
         tree.tag_configure("total",background="#DCEBDD",foreground="#174D30",font=("Segoe UI",10,"bold"))
         tree.bind("<Double-1>",lambda e:self._classify_debt_report_customer() if tree.identify_row(e.y) else None)
         tree._search_var.trace_add("write",lambda *_:self.refresh_debt_report())
-        ttk.Label(page,text="Fiyat bekleyen beton ayrıca gösterilir. Bilgi satırları borçtan tekrar düşülmez. Excel ve PDF tüm carileri güncel kayıtlarla içerir; ekran filtresi çıktıyı daraltmaz.",
+        ttk.Label(page,text="PDF ve Excel seçili grubu ve cari aramasını kullanır. Fiyat bekleyen beton, parasal borca eklenmez.",
                   wraplength=900).pack(anchor="w",pady=6)
 
     def _debt_report_snapshot(self):
@@ -4331,11 +4391,8 @@ class HoytasApp(tk.Tk):
         groups=self._debt_report_snapshot()
         group=self.debt_report_group.get()
         all_records=debt_report_records(groups)
-        records=all_records if group == DEBT_REPORT_ALL else groups[group]
         tree=self.debt_report_tree
-        term=normalize_search_text(tree._search_var.get())
-        if term:
-            records=[record for record in records if term in normalize_search_text(record[1])]
+        records=debt_report_records(scoped_debt_report(groups, group, tree._search_var.get()))
         def display(row):
             label,qty,price,amount=row
             numeric=(int,float,Decimal)
@@ -4403,7 +4460,8 @@ class HoytasApp(tk.Tk):
 
     def _export_detailed_debt_excel(self):
         try:
-            groups=self._debt_report_snapshot()
+            group, search = debt_report_scope(self)
+            groups=scoped_debt_report(self._debt_report_snapshot(), group, search)
             wb=debt_report_workbook(groups,os.path.join(APP_DIR,"hoytas_logo.png"))
             if not self._preview_excel(wb,self):
                 return
@@ -4411,13 +4469,13 @@ class HoytasApp(tk.Tk):
                 defaultextension=".xlsx",filetypes=[("Excel çalışma kitabı","*.xlsx")],
                 initialfile=self._report_filename("Güncel Borç Dökümü",".xlsx"))
             if path:
-                latest=self._debt_report_snapshot()
+                latest=scoped_debt_report(self._debt_report_snapshot(), group, search)
                 if latest != groups:
                     wb=debt_report_workbook(latest,os.path.join(APP_DIR,"hoytas_logo.png"))
                     if not self._preview_excel(wb,self):
                         return
                 wb.save(path)
-                messagebox.showinfo("Excel kaydedildi",f"{len(debt_report_records(latest))} cari · Tüm gruplar kaydedildi.\n"+os.path.abspath(path),parent=self)
+                messagebox.showinfo("Excel kaydedildi",f"{len(debt_report_records(latest))} cari · Seçili kapsam kaydedildi.\n"+os.path.abspath(path),parent=self)
         except Exception as exc:
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
@@ -4425,13 +4483,9 @@ class HoytasApp(tk.Tk):
         """Print selected customer group using compact Excel-style blocks."""
         try:
             from hybrid_debt_report_layout import debt_display_block, report_pending_quantity
-            groups = self._debt_report_snapshot()
-            selected_group = (self.debt_report_group.get() if hasattr(self, 'debt_report_group')
-                              else DEBT_REPORT_ALL)
-            if selected_group not in (DEBT_REPORT_ALL, *DEBT_REPORT_GROUPS):
-                raise ValueError('Geçersiz cari grubu seçimi.')
-            selected_groups = (DEBT_REPORT_GROUPS if selected_group == DEBT_REPORT_ALL
-                               else (selected_group,))
+            selected_group, search = debt_report_scope(self)
+            groups = scoped_debt_report(self._debt_report_snapshot(), selected_group, search)
+            selected_groups = tuple(groups)
             records = [r for group in selected_groups for r in groups[group]]
             rows = [("Cari / Beton cinsi / İşlem", "m³", "Birim fiyat (TL)", "Tutar (TL)")]
             rows.append((f"GENEL TOPLAM · {len(records)} cari",
@@ -4465,7 +4519,15 @@ class HoytasApp(tk.Tk):
     def _build_borc_takip(self):
         """Borçlu carileri tek listede göster; tutarlar hareketlerden hesaplanır."""
         bar = ttk.Frame(self.borc_takip_tab); bar.pack(fill="x")
-        ttk.Label(bar, text="Cari Borç Takip Listesi", font=("Segoe UI", 16, "bold")).pack(side="left")
+        ttk.Label(bar, text="Borç Takip", font=("Segoe UI", 16, "bold")).pack(side="left")
+        ttk.Button(bar,text="Ayrıntılı Borç Dökümü",command=lambda:self._open_module(self.debt_report_tab)).pack(side="right")
+        ttk.Button(bar,text="Yenile",command=self._refresh_from_button).pack(side="right",padx=6)
+        summary = ttk.Frame(self.borc_takip_tab, style="CariSummary.TFrame", padding=(10,8))
+        summary.pack(fill="x", pady=(8,4))
+        self.borc_total_label = ttk.Label(summary, text="Toplam kalan borç: 0,00 TL",
+                                          font=("Segoe UI", 12, "bold"), style="CariSummary.TLabel",
+                                          foreground="#9B1C1C")
+        self.borc_total_label.pack(side="left")
         self.borc_tree = self._tree(self.borc_takip_tab,
             ("id", "unvan", "borc", "odenen", "kalan", "durum"),
             ("ID", "Cari Ünvanı", "Toplam Borç (TL)", "Ödeme / Mahsup (TL)", "Kalan Borç (TL)", "Durum"),
@@ -4475,16 +4537,13 @@ class HoytasApp(tk.Tk):
         self.borc_tree.tag_configure("debt_unpaid", foreground="#9B1C1C")
         self.borc_tree.tag_configure("debt_partial", foreground="#8A4B08")
         self.borc_tree.tag_configure("debt_pending_price", foreground="#315C80")
-        summary = ttk.Frame(self.borc_takip_tab); summary.pack(fill="x", pady=8)
-        self.borc_total_label = ttk.Label(summary, text="Toplam kalan borç: 0,00 TL",
-                                          font=("Segoe UI", 12, "bold"), foreground="#9B1C1C")
-        self.borc_total_label.pack(side="left")
         actions = ttk.Frame(self.borc_takip_tab); actions.pack(fill="x", pady=(2, 0))
         ttk.Button(actions, text="Cari Kartını Aç", command=self._open_selected_debt_cari).pack(side="left")
-        ttk.Button(actions, text="Açık Borç Listesi PDF (Tümü)", command=self._export_debt_list).pack(side="left")
-        if os.name == "nt":
-            ttk.Button(actions, text="Yazdır", command=lambda: self._export_debt_list(print_dialog=True)).pack(side="left")
-        ttk.Button(actions, text="Listeyi Yenile", command=self._refresh_from_button).pack(side="left")
+        self._action_menu(actions, "Döküm Al", [
+            ("Görünen Borç Listesi PDF", self._export_debt_list),
+            ("Tüm Borçlar PDF", lambda:self._export_debt_list(all_records=True)),
+            ("Görünen Listeyi Yazdır", lambda:self._export_debt_list(print_dialog=True)),
+        ]).pack(side="right")
 
     def _open_debt_row(self, event):
         item = self.borc_tree.identify_row(event.y)
@@ -4492,10 +4551,14 @@ class HoytasApp(tk.Tk):
             self.borc_tree.selection_set(item)
             self._open_selected_debt_cari()
 
-    def _export_debt_list(self, *, print_dialog=False):
+    def _export_debt_list(self, *, print_dialog=False, all_records=False):
         with connect() as db:
             db.execute("BEGIN")
             records = list(debt_list_rows(db))
+        if not all_records and hasattr(self, "borc_tree"):
+            term = normalize_search_text(self.borc_tree._search_var.get())
+            if term:
+                records = [r for r in records if term in normalize_search_text(r[1])]
         if not records:
             return messagebox.showinfo("Borç Takip", "Listede döküm alınacak kayıt yok.", parent=self)
         amounts = [sum(cents(r[index]) for r in records)/100 for index in (2,3,4)]

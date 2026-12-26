@@ -145,7 +145,7 @@ def build_debt_workbook(groups, logo_path):
                 for record in block:
                     add("normal",(record[1],None,name,record[2]/100))
             # The full customer index stays on screen; do not print a duplicate list.
-            sheet.print_area="A1:D10"
+            sheet.print_area=f"A1:D{7+len(groups)}"
             continue
         # Compact customer blocks, as in the original report.
         for record in records:
@@ -161,9 +161,9 @@ def build_debt_workbook(groups, logo_path):
             add("gap",(None,None,None,None))
         if not records:
             add("subtitle",("Bu grupta açık borç veya fiyat bekleyen beton yok.",None,None,None))
-            if group == "Sınıflandırılacak":
+            if group == "Sınıflandırılacak" and len(groups) > 1:
                 sheet.sheet_state = "hidden"  # avoid printing a redundant empty page
         sheet.print_area=f"A1:D{sheet.max_row}"
     # Open the actual report, not the index; Excel prints the active sheet by default.
-    wb.active = wb.sheetnames.index('Firmalar')
+    wb.active = next((wb.sheetnames.index(name) for name in groups if wb[name].sheet_state == 'visible'), 0)
     return wb

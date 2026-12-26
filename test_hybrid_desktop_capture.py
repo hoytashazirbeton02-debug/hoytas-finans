@@ -25,10 +25,16 @@ from hybrid_relay_server import handler_for
 class DesktopCaptureTests(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": folder, "HOYTAS_HYBRID_CAPTURE": "0"}))
+        # A caller may already set HOYTAS_PROFILE_DIR. It takes precedence
+        # over LOCALAPPDATA in the app, so override both for every test.
+        self.enterContext(patch.dict(os.environ, {
+            "LOCALAPPDATA": folder, "HOYTAS_PROFILE_DIR": folder,
+            "HOYTAS_HYBRID_CAPTURE": "0"}))
         spec = importlib.util.spec_from_file_location("hoytas_capture_candidate", Path(__file__).with_name("hoytas.py"))
         self.app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.app)
+        self.assertEqual(Path(self.app.DB_PATH).parent, Path(folder))
+        self.assertFalse(Path(self.app.DB_PATH).exists())
 
     def test_existing_database_commit_rollback_and_reopen(self):
         with self.app.connect() as db:

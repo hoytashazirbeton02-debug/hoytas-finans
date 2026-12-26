@@ -1,8 +1,11 @@
 """HOYTAS v82 isolated SQLite migration and financial integrity smoke tests."""
 import os, tempfile, sqlite3, importlib.util, pathlib, shutil
 
-with tempfile.TemporaryDirectory(prefix="hoytas_test_") as td:
-    os.environ["LOCALAPPDATA"] = td
+from unittest.mock import patch
+
+with tempfile.TemporaryDirectory(prefix="hoytas_test_") as td, patch.dict(os.environ, {
+        "LOCALAPPDATA": td, "HOYTAS_PROFILE_DIR": td,
+        "HOYTAS_HYBRID_CAPTURE": "0"}):
     spec = importlib.util.spec_from_file_location("hoytas", pathlib.Path(__file__).with_name("hoytas.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -1,0 +1,6 @@
+HOYTAŞ v179
+- Cari hesap ekstresinde gerçek HOYTAŞ amblemi, okunaklı özet kartları, işlem sayısı ve tarih aralığı filtresi.
+- Cari listesi, borç takip ve ayrıntılı borç dökümü arasında doğrudan geçiş.
+- Seçilen cari grubu ve arama filtresi PDF ve Excel borç dökümlerinde aynı şekilde uygulanır.
+- Fiyat bekleyen beton ve fazla ödeme ayrı gösterilir; cari muhasebe hesapları ve veritabanı şeması değişmez.
+- Test profilleri birbirinden ayrıldı; test verisi gerçek cari kayıtlarına yazılmaz.

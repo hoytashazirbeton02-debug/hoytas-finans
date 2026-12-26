@@ -5,8 +5,11 @@ import sqlite3
 import importlib.util
 from pathlib import Path
 
-with tempfile.TemporaryDirectory(prefix="hoytas_upgrade_") as tmp:
-    os.environ["LOCALAPPDATA"] = tmp
+from unittest.mock import patch
+
+with tempfile.TemporaryDirectory(prefix="hoytas_upgrade_") as tmp, patch.dict(os.environ, {
+        "LOCALAPPDATA": tmp, "HOYTAS_PROFILE_DIR": tmp,
+        "HOYTAS_HYBRID_CAPTURE": "0"}):
     path = Path(__file__).with_name("hoytas.py")
     spec = importlib.util.spec_from_file_location("hoytas_upgrade_candidate", path)
     app = importlib.util.module_from_spec(spec)

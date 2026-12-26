@@ -3,6 +3,8 @@ from decimal import Decimal
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import os
 from openpyxl import load_workbook
 import hoytas as h
 from hybrid_debt_report_layout import build_debt_workbook, debt_display_block, HEADER, DARK_TEXT
@@ -12,8 +14,11 @@ def groups(*records):
 
 class DebtLayout(unittest.TestCase):
     def test_fresh_receipt_and_price(self):
-        if not h.ISOLATED_PROFILE_DIR:
-            self.skipTest("Requires disposable HOYTAS_PROFILE_DIR; run separately in release tests")
+        # Use our own DB even when unittest discovery already imported
+        # hoytas against a shared profile; keep real data entirely untouched.
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(h, "DB_PATH", str(Path(folder) / "debts.db")))
+        self.enterContext(patch.dict(os.environ, {"HOYTAS_HYBRID_CAPTURE": "0"}))
         with h.connect() as db:
             cid=db.execute("INSERT INTO cari(tur,unvan,created_at) VALUES('Müşteri','Canlı Test İnşaat','2026-12-01')").lastrowid
             sid=db.execute("""INSERT INTO beton_satis(tarih,cari_id,beton_cinsi,miktar_m3,birim_fiyat,toplam,odeme_durumu)
