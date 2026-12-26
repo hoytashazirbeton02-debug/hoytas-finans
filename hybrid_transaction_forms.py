@@ -63,7 +63,7 @@ def customer_snapshot(api, customer_id, *, sale):
                 ORDER BY tarih DESC,id DESC LIMIT 3""", (customer_id,)).fetchall()
             invoices = {r[0]: money(r[1]) for r in db.execute(
                 """SELECT id,tahsil_edilecek-odenen FROM fatura WHERE cari_id=?
-                AND durum<>'İptal edildi' AND tahsil_edilecek-odenen>0.005""", (customer_id,)).fetchall()}
+                AND durum NOT IN ('İptal edildi','EDM eşleşme bekliyor') AND tahsil_edilecek-odenen>0.005""", (customer_id,)).fetchall()}
         return money(row[0]), tuple(recent), invoices
 
 
