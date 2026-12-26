@@ -1,0 +1,6 @@
+HOYTAŞ v175
+- Ana pencere Windows yerel ekranı kapla durumunda açılır; görev çubuğu korunur.
+- Alt pencerelerde ekran alanına güvenli uyum ve sabit Kaydet/İptal butonları korunur.
+- Beton satışında ve cari tahsilatta anlık bakiye özeti korunur.
+- Küçük ekranlarda form içeriği kaydırılabilir; veritabanı şeması değişmez.
+- Windows önizleme ve ekran yerleşimi testleri başarılı.
