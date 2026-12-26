@@ -52,8 +52,26 @@ def fit_work_area(window, parent=None):
             user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, wintypes.UINT)
             user32.SetWindowPos.restype = wintypes.BOOL
+            # Set Tk's requested client size as well as the Win32 outer size.
+            # Otherwise a late Tk geometry negotiation can overwrite SetWindowPos.
+            for method in (user32.GetWindowRect, user32.GetClientRect):
+                method.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+                method.restype = wintypes.BOOL
+            outer, client = wintypes.RECT(), wintypes.RECT()
+            if user32.GetWindowRect(hwnd, ctypes.byref(outer)) and user32.GetClientRect(hwnd, ctypes.byref(client)):
+                border_w = max(0, (outer.right-outer.left)-(client.right-client.left))
+                border_h = max(0, (outer.bottom-outer.top)-(client.bottom-client.top))
+            else:
+                border_w, border_h = 24, 60
+            width = max(1, right-left-border_w)
+            height = max(1, bottom-top-border_h)
+            old_min_w, old_min_h = window.minsize()
+            window.minsize(min(old_min_w,width), min(old_min_h,height))
+            window.geometry(f"{width}x{height}")
+            window.update_idletasks()
             # Actual Win32 outer dimensions include title bar and frame, unlike Tk geometry.
             if user32.SetWindowPos(hwnd, None, left, top, right-left, bottom-top, 0x0014):
+                window.update_idletasks()
                 return
         except (OSError, AttributeError, tk.TclError, ValueError):
             pass
