@@ -86,7 +86,7 @@ def verify_desktop():
         modal = next(w for w in app.winfo_children() if isinstance(w, h.tk.Toplevel)
                      and w.title() == "Avans Mahsup Et")
         try:
-            form = next(w for w in modal.winfo_children() if isinstance(w, h.ttk.Frame))
+            form = modal._form_body
             entry, = form.grid_slaves(row=4, column=1)
             entry.insert(0, amount)
             button(modal, "Kaydet").invoke()
