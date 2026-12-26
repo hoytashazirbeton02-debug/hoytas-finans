@@ -48,7 +48,7 @@ def fit_work_area(window, parent=None):
             window.update_idletasks()
             _u, _h, work = windows_work_area(parent.winfo_toplevel() if parent is not None else window)
             user32, hwnd, _ = windows_work_area(window)
-            left, top, right, bottom = safe_outer_rect(work, margin=24)
+            left, top, right, bottom = safe_outer_rect(work, margin=14)
             user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, wintypes.UINT)
             user32.SetWindowPos.restype = wintypes.BOOL
@@ -63,6 +63,16 @@ def fit_work_area(window, parent=None):
                 border_h = max(0, (outer.bottom-outer.top)-(client.bottom-client.top))
             else:
                 border_w, border_h = 24, 60
+            # Tk can report the inner HWND's client rectangle during first mapping.
+            # Use conservative non-client allowances, including high-DPI system metrics.
+            user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+            user32.GetSystemMetrics.restype = ctypes.c_int
+            frame_x = user32.GetSystemMetrics(32)
+            frame_y = user32.GetSystemMetrics(33)
+            caption = user32.GetSystemMetrics(4)
+            padding = user32.GetSystemMetrics(92)
+            border_w = max(border_w, 24, 2*(frame_x+padding)+8)
+            border_h = max(border_h, 64, caption+2*(frame_y+padding)+12)
             width = max(1, right-left-border_w)
             height = max(1, bottom-top-border_h)
             old_min_w, old_min_h = window.minsize()
