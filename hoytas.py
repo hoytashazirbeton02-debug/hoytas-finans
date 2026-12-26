@@ -4307,7 +4307,7 @@ class HoytasApp(tk.Tk):
                 try: os.remove(final_path)
                 except OSError: pass
                 raise RuntimeError("Kaydedilen PDF doğrulamadan geçmedi; hatalı dosya kaldırıldı.")
-            self._export_success("PDF")
+            getattr(self, "_export_success", lambda _kind: None)("PDF")
             return True
         finally:
             if preview_path and os.path.exists(preview_path):
@@ -4691,7 +4691,7 @@ class HoytasApp(tk.Tk):
             check.close()
             with open(path, "rb") as stream:
                 if stream.read(2) != b"PK": raise RuntimeError("Dosya geçerli XLSX biçiminde değil.")
-            self._export_success("Excel")
+            getattr(self, "_export_success", lambda _kind: None)("Excel")
         except ImportError:
             messagebox.showerror("Eksik bileşen", "Excel oluşturmak için openpyxl paketini kurun veya kurulum.bat dosyasını çalıştırın.", parent=self)
         except Exception as exc:
@@ -4943,7 +4943,7 @@ class HoytasApp(tk.Tk):
                     if not self._preview_excel(wb,self):
                         return
                 wb.save(path)
-                self._export_success("Excel")
+                getattr(self, "_export_success", lambda _kind: None)("Excel")
         except Exception as exc:
             messagebox.showerror("Borç dökümü Excel",str(exc),parent=self)
 
@@ -8712,7 +8712,7 @@ class HoytasApp(tk.Tk):
             with open(path, "rb") as xlsx_file:
                 if xlsx_file.read(2) != b"PK":
                     raise RuntimeError("Dosya geçerli bir XLSX/ZIP dosyası değil.")
-            self._export_success("Excel")
+            getattr(self, "_export_success", lambda _kind: None)("Excel")
         except ImportError:
             messagebox.showerror("Eksik bileşen", "Excel çıktısı için requirements.txt içindeki paketleri kurun veya kurulum.bat dosyasını yeniden çalıştırın.")
         except Exception as e:
