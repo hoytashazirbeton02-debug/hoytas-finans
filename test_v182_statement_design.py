@@ -40,12 +40,15 @@ def verify():
         assert tree.set(rows[sale],"belge")=="—"
         assert "Beton satışı tahsilatı (Satış No: 1069)" in tree.set(rows[pay],"aciklama")
         assert any(tree.set(i,"belge")=="TEST-0007" for i in tree.get_children())
-        for text in ("PDF Al","Excel Al"):
+        for text in ("PDF Al","Excel Al","Yazdır"):
             button=next(w for w in widgets() if isinstance(w,h.ttk.Button) and w.cget("text")==text)
             assert button.winfo_ismapped()
-        with patch.object(app,"choose_cari_statement_pdf") as pdf:
+        with patch.object(app,"export_single_cari_pdf") as pdf:
             next(w for w in widgets() if isinstance(w,h.ttk.Button) and w.cget("text")=="PDF Al").invoke()
             pdf.assert_called_once_with(cid)
+            pdf.reset_mock()
+            next(w for w in widgets() if isinstance(w,h.ttk.Button) and w.cget("text")=="Yazdır").invoke()
+            pdf.assert_called_once_with(cid,print_dialog=True)
         with patch.object(app,"export_single_cari_excel") as excel:
             next(w for w in widgets() if isinstance(w,h.ttk.Button) and w.cget("text")=="Excel Al").invoke()
             excel.assert_called_once_with(cid,"Örnek Yapı Ltd. Şti.",preview=True)

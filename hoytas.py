@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 182
+APP_VERSION = 183
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1182,6 +1182,101 @@ def cheque_detail_for_movement(db, cid, kind, description, method, amount):
     no, bank, due, status = matches[0]
     return f"Çek no: {no or '—'} · Banka: {bank or '—'} · Vade: {display_date(due) if due else '—'} · Durum: {status or '—'}"
 
+
+STATEMENT_HEADINGS = ("Tarih", "Fiş No", "İşlem Türü", "Belge No", "Açıklama", "Borç (TL)", "Tahsilat (TL)", "Bakiye (TL)")
+
+def statement_report_rows(db, cari_id):
+    """Authoritative ledger rows, with verified linked document numbers and exact cents."""
+    sales = {r[0]: r[1:] for r in db.execute("""SELECT b.id,b.beton_cinsi,b.miktar_m3,b.birim_fiyat,
+        b.pompa_ucreti,b.toplam,COALESCE(s.ad,''),b.aciklama,b.odeme_durumu,
+        b.mikser_nakliye_ucreti,f.belge_no FROM beton_satis b
+        LEFT JOIN santiye s ON s.id=b.santiye_id LEFT JOIN fatura f ON f.id=b.fatura_id
+        WHERE b.cari_id=?""", (cari_id,))}
+    invoices = dict(db.execute("SELECT id,belge_no FROM fatura WHERE cari_id=?", (cari_id,)))
+    checks = dict(db.execute("SELECT id,cek_no FROM cek WHERE cari_id=?", (cari_id,)))
+    rows = []
+    balance = 0
+    for mid, day, kind, cat, note, method, amount in db.execute("""SELECT id,tarih,tur,kategori,
+        COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar FROM hareket
+        WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih,id""", (cari_id,)):
+        sale = sales.get(linked_beton_sale_id(note))
+        cheque = re.search(r"\[ÇEK:(\d+)\]",note)
+        invoice = re.search(r"\[FATURA:(\d+)\]",note)
+        document = (checks.get(int(cheque[1])) if cheque else None) or (invoices.get(int(invoice[1])) if invoice else None) or (sale[-1] if sale else None)
+        description = cari_movement_description(kind,cat,note,method,sale[:-1] if sale and kind=="Borç" else None)
+        detail = cheque_detail_for_movement(db,cari_id,kind,note,method,amount)
+        if detail:
+            if cat=="Çek" or method=="Çek":
+                description = detail if cheque else description + " · " + detail
+            else:
+                description += " · " + detail
+            if not document:
+                match = re.search(r"Çek no: (.*?) · Banka:",detail)
+                document = match[1] if match else None
+        if method and method not in description:
+            description += " · Ödeme: " + method
+        operation = ("Beton satışı" if sale and kind=="Borç" else
+                     ("Çek girişi" if kind=="Alacak" else "Çek çıkışı") if cat=="Çek" or method=="Çek" else
+                     "Tahsilat" if cat=="Tahsilat" and kind=="Alacak" else f"{cat} ({kind})")
+        debit, credit = (cents(amount),0) if kind=="Borç" else (0,cents(amount))
+        balance += debit-credit
+        rows.append((display_date(day),mid,operation,document or "—",description,debit,credit,balance))
+    return rows
+
+
+def add_statement_excel(wb, customer, rows, logo_path):
+    """First printable worksheet mirrors the PDF ledger; other detail tabs are retained."""
+    from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+    from openpyxl.utils import get_column_letter
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.worksheet.page import PageMargins
+    import math
+    ws=wb.create_sheet("Cari Hesap Ekstresi",0)
+    wb.active=0
+    ws.merge_cells("B1:H1"); ws["B1"]="HOYTAŞ HAZIR BETON | CARİ HESAP EKSTRESİ"
+    ws["B1"].font=Font(name="Aptos",size=16,bold=True,color="174D30")
+    ws["B1"].alignment=Alignment(vertical="center",wrap_text=True)
+    ws.row_dimensions[1].height=40
+    if os.path.isfile(logo_path):
+        logo=XLImage(logo_path); scale=min(48/logo.width,48/logo.height)
+        logo.width*=scale; logo.height*=scale; ws.add_image(logo,"A1")
+    ws.merge_cells("A2:H2"); ws["A2"]="Hesap Adı: "+customer[0]
+    ws["A2"].font=Font(name="Aptos",bold=True,size=12,color="174D30")
+    ws.merge_cells("A3:D3"); ws["A3"]="Telefon: "+(customer[1] or "—")
+    ws.merge_cells("E3:H3"); ws["E3"]="Dönem: "+(rows[0][0]+" – "+rows[-1][0] if rows else "Hareket yok")
+    ws.merge_cells("A4:H4"); ws["A4"]="Tutarlar TL • Tüm hesap hareketleri • Borç ve tahsilat / mahsup"
+    ws.append(list(STATEMENT_HEADINGS))
+    for row in rows:
+        ws.append([*row[:5],*(v/100 for v in row[5:])])
+    total_debit=sum(r[5] for r in rows); total_credit=sum(r[6] for r in rows)
+    if not rows: ws.append(["Hareket yok"])
+    ws.append(["","","","","RAPOR TOPLAMI",total_debit/100,total_credit/100,(total_debit-total_credit)/100])
+    last=ws.max_row
+    widths=(12,7,13,13,29,15,15,19)
+    for i,width in enumerate(widths,1): ws.column_dimensions[get_column_letter(i)].width=width
+    for rr in range(5,last+1):
+        for cc in range(1,9):
+            cell=ws.cell(rr,cc)
+            cell.font=Font(name="Aptos",size=10,bold=rr in (5,last),color="FFFFFF" if rr==5 else "15251B")
+            cell.fill=PatternFill("solid",fgColor="174D30" if rr==5 else "DDECE0" if rr==last else "F2F7F3" if rr%2==0 else "FFFFFF")
+            cell.alignment=Alignment(vertical="top",wrap_text=True,horizontal="right" if cc>=6 else "left")
+            cell.border=Border(bottom=Side(style="hair",color="CEDBD1"))
+            if rr>5 and cc>=6: cell.number_format='#,##0.00'
+            if rr>5 and cc==8: cell.number_format='#,##0.00" (Borçlu)";#,##0.00" (Fazla Ödeme)";0.00" (Hesap Kapalı)"'
+            if cell.data_type=="f": cell.data_type="s"
+        ws.row_dimensions[rr].height=25 if rr in (5,last) else min(409,max(30,14*max(sum(max(1,math.ceil(len(line)/max(1,widths[cc-1]-3))) for line in str(ws.cell(rr,cc).value or "").split("\n")) for cc in (3,4,5))))
+    ws._hoytas_header_row=5
+    ws.freeze_panes="A6"
+    ws.sheet_view.showGridLines=False
+    ws.print_area=f"A1:H{last}"
+    ws.print_title_rows="1:5"
+    ws.page_setup.paperSize=ws.PAPERSIZE_A4
+    ws.page_setup.orientation=ws.ORIENTATION_PORTRAIT
+    ws.page_setup.fitToWidth=1; ws.page_setup.fitToHeight=0
+    ws.sheet_properties.pageSetUpPr.fitToPage=True
+    ws.page_margins=PageMargins(left=.25,right=.25,top=.35,bottom=.35,header=.15,footer=.15)
+    ws.oddFooter.center.text="Sayfa &P"
+    return ws
 
 def detailed_debt_report(db):
     """Read-only single-snapshot report. Ledger balance is authoritative, never inferred from sales."""
@@ -3658,9 +3753,10 @@ class HoytasApp(tk.Tk):
                 receipt_button.pack_forget()
         mt.bind("<<TreeviewSelect>>", show_receipt_action, add="+")
         movement_output = self._action_menu(movement_actions, "Döküm Al", [
-            ("Hesap Ekstresi PDF (Tümü)", lambda: self.choose_cari_statement_pdf(cari_id)),
+            ("Hesap Ekstresi PDF (Tümü)", lambda: self.export_single_cari_pdf(cari_id)),
             ("Hesap Ekstresi Excel (Tümü)", lambda: self.export_single_cari_excel(cari_id, unvan, preview=True)),
             ("Ayrıntılı Hareket PDF (Tümü)", lambda: self.export_single_cari_pdf(cari_id, "Cari Hareket Dökümü")),
+            ("Cari Hesap Ekstresi Yazdır (Tümü)", lambda: self.export_single_cari_pdf(cari_id, print_dialog=True)),
             ("Görünen Listeyi Yazdır", lambda: self._print_tree(mt, f"{unvan} – Cari Hareketleri")),
         ])
         if moves:
@@ -3965,13 +4061,16 @@ class HoytasApp(tk.Tk):
         ]).pack(side="left",padx=3)
         ttk.Button(header_tools,text="Yenile",command=refresh_card).pack(side="left")
         self._action_menu(header_tools,"Döküm Al",[
-            ("Cari Hesap Ekstresi PDF",lambda:self.choose_cari_statement_pdf(cari_id)),
+            ("Cari Hesap Ekstresi PDF",lambda:self.export_single_cari_pdf(cari_id)),
+            ("Diğer Ekstre Türleri",lambda:self.choose_cari_statement_pdf(cari_id)),
             ("Cari Hesap Ekstresi Excel",lambda:self.export_single_cari_excel(cari_id,unvan,preview=True)),
             ("Ayrıntılı Hareket PDF",lambda:self.export_single_cari_pdf(cari_id,"Cari Hareket Dökümü")),
+            ("Cari Hesap Ekstresi Yazdır",lambda:self.export_single_cari_pdf(cari_id,print_dialog=True)),
             ("Görünen Hareketleri Yazdır",lambda:self._print_tree(mt,f"{unvan} – Cari Hareketleri")),
         ]).pack(side="left",padx=4)
-        ttk.Button(header_tools,text="PDF Al",style="StatementPDF.TButton",command=lambda:self.choose_cari_statement_pdf(cari_id)).pack(side="left",padx=(0,4))
+        ttk.Button(header_tools,text="PDF Al",style="StatementPDF.TButton",command=lambda:self.export_single_cari_pdf(cari_id)).pack(side="left",padx=(0,4))
         ttk.Button(header_tools,text="Excel Al",style="StatementExcel.TButton",command=lambda:self.export_single_cari_excel(cari_id,unvan,preview=True)).pack(side="left")
+        ttk.Button(header_tools,text="Yazdır",command=lambda:self.export_single_cari_pdf(cari_id,print_dialog=True)).pack(side="left",padx=(4,0))
         with connect() as audit_db:
             missing_sales, wrong_sales, ambiguous_sales = audit_beton_cari_amounts(audit_db, cari_id)
         if missing_sales or wrong_sales or ambiguous_sales:
@@ -4202,7 +4301,7 @@ class HoytasApp(tk.Tk):
         values = self.cari_tree.item(sel[0], "values")
         cari_id = int(values[0])
         if report_type == CARI_STATEMENT_REPORTS[0]:
-            return self.choose_cari_statement_pdf(cari_id)
+            return self.export_single_cari_pdf(cari_id)
         try:
             self._preview_then_save_pdf(report_type, None, cari_id)
         except Exception as exc:
@@ -4260,10 +4359,10 @@ class HoytasApp(tk.Tk):
         if choice:
             self.export_single_cari_pdf(cari_id, choice["rapor"])
 
-    def export_single_cari_pdf(self, cari_id, report_type="Cari Hesap Ekstresi", *, sale_ids=None):
+    def export_single_cari_pdf(self, cari_id, report_type="Cari Hesap Ekstresi", *, sale_ids=None, print_dialog=False):
         """Cari hareket penceresindeki cari için doğrudan doğrulanmış PDF ekstresi üret."""
         try:
-            self._preview_then_save_pdf(report_type, None, cari_id, sale_ids=sale_ids)
+            self._preview_then_save_pdf(report_type, None, cari_id, sale_ids=sale_ids, print_dialog=print_dialog)
         except ImportError:
             messagebox.showerror("Eksik bileşen", "PDF oluşturmak için kurulum.bat dosyasını çalıştırın veya reportlab paketini kurun.", parent=self)
         except Exception as exc:
@@ -4304,7 +4403,11 @@ class HoytasApp(tk.Tk):
                 header_row = getattr(sheet,"_hoytas_header_row",1)
                 titles = [str(cell.value or "") for cell in sheet[header_row]]
                 columns = tuple(f"col{i}" for i in range(len(titles)))
-                table = self._tree(page, columns, titles, print_button=False)
+                if sheet.title=="Cari Hesap Ekstresi":
+                    ttk.Label(page,text=sheet["A2"].value,font=("Segoe UI",12,"bold")).pack(anchor="w",pady=4)
+                    table=self._tree(page,columns,titles,(90,70,130,120,340,120,120,160),print_button=False)
+                else:
+                    table = self._tree(page, columns, titles, print_button=False)
                 self.fill_tree(table, [tuple("" if value is None else value for value in row)
                                        for row in sheet.iter_rows(min_row=header_row+1, values_only=True)])
         if getattr(workbook, "_hoytas_debt_report", False):
@@ -4386,9 +4489,11 @@ class HoytasApp(tk.Tk):
             from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
             from openpyxl.utils import get_column_letter
             with connect() as c:
+                c.execute("BEGIN")
                 cari = c.execute("SELECT unvan,COALESCE(telefon,''),COALESCE(vergi_no,'') FROM cari WHERE id=?", (cari_id,)).fetchone()
                 if not cari:
                     raise ValueError("Cari hesap bulunamadı.")
+                statement_rows = statement_report_rows(c,cari_id)
                 moves = c.execute("SELECT tarih,tur,kategori,COALESCE(aciklama,''),COALESCE(odeme_yontemi,''),tutar,id FROM hareket WHERE cari_id=? AND tur IN ('Borç','Alacak') ORDER BY tarih ASC,id ASC", (cari_id,)).fetchall()
                 sales = c.execute("SELECT b.tarih,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.odeme_durumu,''),COALESCE(b.aciklama,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=? ORDER BY b.tarih ASC,b.id ASC", (cari_id,)).fetchall()
                 checks = c.execute("SELECT yon,COALESCE(banka,''),COALESCE(banka_kodu,''),COALESCE(cek_no,''),vade,tutar,durum,COALESCE(notlar,'') FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC", (cari_id,)).fetchall()
@@ -4551,6 +4656,7 @@ class HoytasApp(tk.Tk):
             from hybrid_report_style import report_sheet
             for report_ws in wb.worksheets:
                 report_sheet(report_ws, summary=report_ws is summary)
+            add_statement_excel(wb,cari,statement_rows,logo_path)
             if preview and not self._preview_excel(wb, self):
                 return
             path = filedialog.asksaveasfilename(parent=self, title=f"Cari Hesap Ekstresi – {unvan} – Excel Kaydet",
@@ -4559,7 +4665,7 @@ class HoytasApp(tk.Tk):
                 return
             wb.save(path)
             check = load_workbook(path, read_only=True, data_only=True)
-            expected = {"Cari Özeti", "Cari Hareketleri", "Beton Satışları", "Bağlı Çekler"}
+            expected = {"Cari Hesap Ekstresi", "Cari Özeti", "Cari Hareketleri", "Beton Satışları", "Bağlı Çekler"}
             if not expected.issubset(set(check.sheetnames)):
                 raise RuntimeError("Excel dosyasının sayfaları doğrulanamadı.")
             check.close()
@@ -7928,8 +8034,8 @@ class HoytasApp(tk.Tk):
                                             ("LINEABOVE", (0,0),(-1,0), 0.6, green)]))
             doc.build([identity, Spacer(1,8), details, Spacer(1,24), signatures])
             return
-        doc=SimpleDocTemplate(path,pagesize=landscape(A4) if report_type not in ("Cari Hesap Ekstresi","Fatura Taslağı PDF") else A4,
-            rightMargin=28,leftMargin=28,topMargin=30,bottomMargin=30,
+        doc=SimpleDocTemplate(path,pagesize=A4 if report_type in ("Cari Hesap Ekstresi","Fatura Taslağı PDF") else landscape(A4),
+            rightMargin=18 if report_type=="Cari Hesap Ekstresi" else 28,leftMargin=18 if report_type=="Cari Hesap Ekstresi" else 28,topMargin=30,bottomMargin=30,
             title=f"HOYTAŞ - {report_type}", author="HOYTAŞ Hazır Beton", subject="Finans ve İşletme Yönetimi Raporu", pageCompression=1)
         styles=getSampleStyleSheet()
         title_style=ParagraphStyle("HoytasTitle",parent=styles["Title"],fontName=font_name,textColor=colors.HexColor("#174D30"),alignment=TA_CENTER)
@@ -7943,17 +8049,21 @@ class HoytasApp(tk.Tk):
         cari_summary_rows=None
         has_logo = os.path.isfile(logo_path)
         cari_watermark = has_logo and (report_type in (*CARI_STATEMENT_REPORTS, "Cari Hareket Dökümü") or report_type.startswith("Tedarikçi Ekstresi - "))
-        if has_logo and report_type != "Fatura Taslağı PDF":
+        if has_logo and report_type not in ("Fatura Taslağı PDF","Cari Hesap Ekstresi"):
             logo=RLImage(logo_path, width=64, height=64, kind="proportional", mask="auto")
             logo.hAlign="CENTER"
             story.extend([logo, Spacer(1,4)])
         if report_type == "Cari Hesap Ekstresi":
-            story.extend([Paragraph("HOYTAŞ HAZIR BETON", title_style), Spacer(1, 4)])
+            head = Table([[RLImage(logo_path,width=32,height=32,kind="proportional") if has_logo else "",
+                Paragraph("HOYTAŞ HAZIR BETON", title_style)]],colWidths=[40,doc.width-52],hAlign="LEFT")
+            story.extend([head, Spacer(1, 2)])
         elif report_type != "Fatura Taslağı PDF":
             story.extend([Paragraph("HOYTAŞ HAZIR BETON - Finans ve İşletme Yönetimi",title_style),
                           Paragraph(escape(report_type), title_style), Spacer(1,8),
                           Paragraph("Rapor tarihi: "+datetime.now().strftime("%d.%m.%Y %H:%M"),normal),Spacer(1,12)])
         with (nullcontext() if display_rows is not None else connect()) as c:
+            if report_type=="Cari Hesap Ekstresi" and c is not None:
+                c.execute("BEGIN")
             if display_rows is not None:
                 rows = [[str(cell) for cell in row] for row in display_rows]
                 if report_type == "Açık Borç Listesi" and len(rows) > 1 and rows[-1][0] == "TOPLAM":
@@ -8007,13 +8117,13 @@ class HoytasApp(tk.Tk):
                 story.append(Spacer(1, 8))
                 info_data = [
                     [Paragraph(f"<b>Cari:</b> {escape(cari[0])}", normal),
-                     Paragraph(f"<b>Cari No:</b> {cari_id}", normal)],
-                    [Paragraph(f"<b>Döküm Dönemi:</b> {first_date} – {last_date}", normal),
                      Paragraph(f"<b>Telefon:</b> {escape(cari[1] or '—')}", normal)],
+                    [Paragraph(f"<b>Döküm Dönemi:</b> {first_date} – {last_date}", normal),
+                     Paragraph("<b>Para Birimi:</b> TL", normal)],
                 ]
                 if cari[2]:
                     info_data.append([Paragraph(f"<b>Vergi No:</b> {escape(cari[2])}", normal), ""])
-                info = Table(info_data, colWidths=[(A4[0]-68)*0.65, (A4[0]-68)*0.35], hAlign="LEFT")
+                info = Table(info_data, colWidths=[(doc.width-12)*0.65, (doc.width-12)*0.35], hAlign="LEFT")
                 info.setStyle(TableStyle([
                     ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#F4F8EF")),
                     ("LINEABOVE", (0,0), (-1,0), 1, colors.HexColor("#56BA00")),
@@ -8022,50 +8132,21 @@ class HoytasApp(tk.Tk):
                     ("BOTTOMPADDING", (0,0), (-1,-1), 6),
                 ]))
                 story.extend([info, Spacer(1, 10)])
-                rows = [["Tarih", "Açıklama", "Borç (TL)", "Ödeme / Mahsup (TL)", "Bakiye (TL)"]]
-                sales_for_pdf = {r[0]: r[1:] for r in c.execute("SELECT b.id,COALESCE(b.beton_cinsi,''),b.miktar_m3,b.birim_fiyat,COALESCE(b.pompa_ucreti,0),b.toplam,COALESCE(b.aciklama,''),COALESCE(b.odeme_durumu,''),COALESCE(s.ad,''),b.mikser_nakliye_ucreti FROM beton_satis b LEFT JOIN santiye s ON s.id=b.santiye_id WHERE b.cari_id=?", (cari_id,)).fetchall()}
-                total_debit = total_credit = 0
-                for move_id, tarih, tur, kat, acik, _odeme, tutar in moves:
-                    sale = sales_for_pdf.get(linked_beton_sale_id(acik)) if tur == "Borç" else None
-                    if sale:
-                        cinsi, m3, fiyat, pompa, toplam, notlar, durum, santiye, nakliye = sale
-                        sale = (cinsi, m3, fiyat, pompa, toplam, santiye, notlar, durum, nakliye)
-                    cheque_detail = cheque_detail_for_movement(c, cari_id, tur, acik, _odeme, tutar)
-                    acik = cari_movement_description(tur, kat, acik, _odeme, sale)
-                    if cheque_detail:
-                        acik += " · " + cheque_detail
-                    amount = cents(tutar)
-                    debit = amount if tur == "Borç" else 0
-                    credit = amount if tur == "Alacak" else 0
-                    total_debit += debit
-                    total_credit += credit
-                    balance = total_debit - total_credit
-                    balance_label = cari_balance_label(Decimal(balance)/100)
-                    description = cari_pdf_details(kat, acik, _odeme, move_id)
-                    rows.append([display_date(tarih), description,
-                                 invoice_money(Decimal(debit) / 100) if debit else "",
-                                 invoice_money(Decimal(credit) / 100) if credit else "",
-                                 balance_label])
-                balance = total_debit - total_credit
-                headline = Table([
-                    ["TOPLAM BORÇ", "ÖDEME / MAHSUP", "KALAN BAKİYE"],
-                    [invoice_money(Decimal(total_debit)/100) + " TL",
-                     invoice_money(Decimal(total_credit)/100) + " TL",
-                     cari_balance_label(Decimal(balance)/100, currency=True)]
-                ], colWidths=[(A4[0]-68)/3]*3, hAlign="LEFT")
-                headline.setStyle(TableStyle([
-                    ("FONTNAME",(0,0),(-1,-1),font_name),
-                    ("FONTSIZE",(0,0),(-1,0),8),("FONTSIZE",(0,1),(-1,1),10),
-                    ("BACKGROUND",(0,0),(0,-1),colors.HexColor("#FBEDE7")),
-                    ("BACKGROUND",(1,0),(1,-1),colors.HexColor("#E5F2E8")),
-                    ("BACKGROUND",(2,0),(2,-1),colors.HexColor("#E4EDE3")),
-                    ("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#174D30")),
-                    ("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#CBD8CE")),
-                    ("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),
-                ]))
-                story.extend([headline, Spacer(1,8),
-                    Paragraph(f"{len(moves)} hesap hareketi · Tarih sırasına göre · Bakiye her işlem sonrasındaki genel cari bakiyedir. Bekleyen çek nakit tahsilat değildir.", normal),
-                    Spacer(1,8)])
+                ledger = statement_report_rows(c,cari_id)
+                rows = [list(STATEMENT_HEADINGS)]
+                sales_for_pdf = {r[0]: r[1:] for r in c.execute("SELECT id,beton_cinsi,miktar_m3 FROM beton_satis WHERE cari_id=?", (cari_id,))}
+                total_debit=sum(r[5] for r in ledger)
+                total_credit=sum(r[6] for r in ledger)
+                balance=total_debit-total_credit
+                for row in ledger:
+                    rows.append([*row[:1],str(row[1]),*row[2:5],
+                                 invoice_money(Decimal(row[5])/100) if row[5] else "—",
+                                 invoice_money(Decimal(row[6])/100) if row[6] else "—",
+                                 cari_balance_label(Decimal(row[7])/100)])
+                if not ledger: rows.append(["","","","","Hareket yok","","",""])
+                rows.append(["","","","","RAPOR TOPLAMI",invoice_money(Decimal(total_debit)/100),
+                             invoice_money(Decimal(total_credit)/100),cari_balance_label(Decimal(balance)/100)])
+                story.extend([Paragraph(f"Listelenen: {len(ledger)} hesap hareketi · Tüm dönem · Tutarlar TL · Tahsilat / mahsup çekleri de içerir.",normal),Spacer(1,5)])
                 invoiced, unbilled_count, unbilled = customer_invoice_totals(c, cari_id)
                 actual_collected, pending_cheques, endorsed_cheques = customer_payment_breakdown(c, cari_id)
                 cari_summary_rows=[
@@ -8078,7 +8159,7 @@ class HoytasApp(tk.Tk):
                 ]
                 if sales_for_pdf:
                     m3 = sum(safe_float(sale[1] or 0) for sale in sales_for_pdf.values())
-                    cari_summary_rows.append(["Toplam Beton Miktarı", f"{format_m3(m3)} m³"])
+                    cari_summary_rows.append(["Toplam Beton Miktarı", f"{format_m3(m3).replace(chr(46),chr(44))} m³"])
                 invoice_details = c.execute(
                     "SELECT belge_bilgileri FROM fatura WHERE cari_id=? AND durum<>'İptal edildi'", (cari_id,))
                 if any(stored_details(details).get("cari_isleme") for (details,) in invoice_details):
@@ -8302,7 +8383,7 @@ class HoytasApp(tk.Tk):
         compact_report = report_type.startswith("Güncel Borç Dökümü - ")
         total_style = ParagraphStyle("ReportTotal", parent=normal, fontName=bold_name, textColor=colors.HexColor("#174D30"))
         for row_index, row in enumerate(rows):
-            is_total = row_index > 0 and not compact_report and any(re.match(r"^(GENEL TOPLAM|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)", str(cell), re.I) for cell in row if isinstance(cell,str))
+            is_total = row_index > 0 and not compact_report and any(re.match(r"^(GENEL TOPLAM|RAPOR TOPLAMI|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)", str(cell), re.I) for cell in row if isinstance(cell,str))
             row_style = invoice_header if row_index == 0 else total_style if is_total else normal
             wrapped=[]
             for column, cell in enumerate(row):
@@ -8327,7 +8408,7 @@ class HoytasApp(tk.Tk):
                                                              "HoytasTurkish-Bold" in pdfmetrics.getRegisteredFontNames()
                                                              else font_name), fontSize=9.5,
                                                    leading=12, textColor=colors.HexColor("#111111"))
-                    if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
+                    if ((report_type == "Cari Hesap Ekstresi" and column >= 5)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
                             or (report_type == "Açık Borç Listesi" and 1 <= column <= 3)):
                         style = ParagraphStyle("StatementAmount", parent=style, alignment=TA_RIGHT)
@@ -8341,7 +8422,7 @@ class HoytasApp(tk.Tk):
         # Her rapor türüne uygun sütun genişlikleri: tarih/tür gibi kısa alanlar
         # açıklama ve cari unvanı gibi uzun alanları ezmesin.
         width_ratios = {
-            "Cari Hesap Ekstresi": [1.0, 3.45, 1.2, 1.2, 1.4],
+            "Cari Hesap Ekstresi": [55, 30, 51, 50, 142, 68, 68, 83],
             "Gelir-Gider Raporu": [0.78, 0.72, 0.95, 1.55, 2.20, 0.90, 1.00],
             "Çek Listesi": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
             "Alınan Çekler Dökümü": [0.65, 0.90, 0.85, 0.95, 1.45, 0.85, 0.95, 0.85, 1.35],
@@ -8384,6 +8465,8 @@ class HoytasApp(tk.Tk):
             ("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),
             ("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),
             ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
+        if report_type == "Cari Hesap Ekstresi":
+            table.setStyle(TableStyle([("BACKGROUND",(0,-1),(-1,-1),colors.HexColor("#DDECE0")),("LINEABOVE",(0,-1),(-1,-1),1,colors.HexColor("#174D30"))]))
         if (report_type in ("Cari Hareket Dökümü", "Açık Borç Listesi") or report_type.startswith("Tedarikçi Ekstresi - ")) and len(rows) > 1:
             if any("TOPLAM" in str(cell) for cell in rows[-1]):
                 table.setStyle(TableStyle([
@@ -8416,7 +8499,7 @@ class HoytasApp(tk.Tk):
                                                ("LINEABOVE",(0,idx),(-1,idx),0.8,colors.HexColor("#80968A"))]))
         if not compact_debt_pdf:
             for idx,row in enumerate(rows[1:],1):
-                if any(re.match(r"^(GENEL TOPLAM|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)",str(cell),re.I) for cell in row if isinstance(cell,str)):
+                if any(re.match(r"^(GENEL TOPLAM|RAPOR TOPLAMI|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)",str(cell),re.I) for cell in row if isinstance(cell,str)):
                     table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DDECE0")),
                         ("LINEABOVE",(0,idx),(-1,idx),0.8,colors.HexColor("#174D30"))]))
         story.append(table)
@@ -8436,14 +8519,27 @@ class HoytasApp(tk.Tk):
             story.append(Spacer(1, 10))
             story.extend(Paragraph(escape(line), normal) for line in invoice_footer)
         if cari_summary_rows:
-            story.append(Spacer(1,12))
-            summary_table=Table(cari_summary_rows,colWidths=[page_width*0.58,page_width*0.42],hAlign="LEFT")
-            summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#315C16")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),("ALIGN",(1,1),(1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
-            summary_table.setStyle(TableStyle([
+            story.append(Spacer(1,8))
+            if report_type=="Cari Hesap Ekstresi":
+                items=cari_summary_rows[1:]
+                pairs=[]
+                for pos in range(0,len(items),2):
+                    part=items[pos:pos+2]
+                    cells=[]
+                    for label,value in part:
+                        cells.extend([Paragraph(escape(label),normal),Paragraph(escape(value),total_style)])
+                    pairs.append(cells+[""]*(4-len(cells)))
+                summary_table=Table(pairs,colWidths=[page_width*.29,page_width*.21]*2,hAlign="LEFT")
+                summary_table.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,0),(-1,-1),[colors.white,colors.HexColor("#F4F8EF")]),("LINEABOVE",(0,0),(-1,0),.8,colors.HexColor("#174D30")),("TOPPADDING",(0,0),(-1,-1),3),("BOTTOMPADDING",(0,0),(-1,-1),3)]))
+                story.append(summary_table)
+            else:
+                summary_table=Table(cari_summary_rows,colWidths=[page_width*0.58,page_width*0.42],hAlign="LEFT")
+                summary_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#315C16")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,-1),font_name),("FONTSIZE",(0,0),(-1,-1),8),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#cbd0d4")),("ROWBACKGROUNDS",(0,1),(-1,-1),body_backgrounds),("ALIGN",(1,1),(1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)]))
+                summary_table.setStyle(TableStyle([
                 ("BACKGROUND", (0,-1), (-1,-1), colors.HexColor("#DEF2C4")),
                 ("TEXTCOLOR", (0,-1), (-1,-1), colors.HexColor("#174D30")),
             ]))
-            story.append(summary_table)
+                story.append(summary_table)
         if beton_summary_rows:
             story.extend([Spacer(1,12), Paragraph("BETON M³ ÖZETİ", title_style), Spacer(1,5)])
             summary_table=Table(beton_summary_rows,colWidths=[page_width*0.38,page_width*0.16,page_width*0.22,page_width*0.24],repeatRows=1)

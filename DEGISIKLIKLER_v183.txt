@@ -1,0 +1,5 @@
+HOYTAŞ v183
+- Cari hesap ekstresi PDF, Excel ve Yazdır düğmeleri seçili cari için doğrudan A4 dikey döküm oluşturur.
+- Tarih, fiş no, işlem türü, gerçek belge no, açıklama, borç, tahsilat ve işlem sonrası bakiye aynı sırada; açıklamalar satır kaydırır.
+- Excel ilk sekmede ekstreyi gösterir; mevcut ayrıntı sekmeleri korunur. PDF ve Excel aynı cari hareketlerini kullanır.
+- Mevcut cari kayıtları, hesaplamalar, veritabanı şeması ve senkronizasyon korunur.

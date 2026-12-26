@@ -40,9 +40,10 @@ def verify():
         ))
     statement = read(general, plain)
     assert all(value in " ".join(statement.split()) for value in (
-        "Cari No", "Döküm Dönemi", "50.000,00 (Fazla Ödeme)", "58.000,00 (Borçlu)",
+        "Cari: Peşin", "Fiş No", "Belge No", "Döküm Dönemi", "50.000,00 (Fazla Ödeme)", "58.000,00 (Borçlu)",
         "195.250,00 (Borçlu)", "245.250,00 TL", "195.250,00 TL (Borçlu)",
     )), statement
+    assert "Cari No" not in statement and "BRN" not in statement
     billed_pdf = read(billed, customer)
     assert all(value in billed_pdf for value in ("DÖNEM-1", "DÖNEM-2", "10.000,00", "2.000,00"))
     assert "C35" not in billed_pdf
