@@ -48,7 +48,7 @@ def verify():
     with h.connect() as db:
         assert db.execute("SELECT * FROM hareket WHERE cari_id=?", (customer,)).fetchall() == before
         assert db.execute("SELECT aciklama FROM beton_satis WHERE id=?", (sale,)).fetchone()[0] == note
-    print("Açıklama PDF/Excel ve veri koruma testleri başarılı")
+    print("Description PDF/Excel and data preservation tests passed")
 
 
 if __name__ == "__main__":
