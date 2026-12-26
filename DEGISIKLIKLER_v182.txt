@@ -1,0 +1,5 @@
+HOYTAŞ v182
+- Onaylanan cari hesap ekstresi tasarımı: cari bilgileri ve dört özet kartı, beş işlem sekmesi, tarih ve arama filtreleri.
+- Fiş no ve mevcut gerçek belge no ayrı sütunlarda; yapay hesap kodu yok.
+- Tahsilatlar, çekler, beton satışları ve faturalar ayrı; PDF/Excel, cari işlemleri ve makbuz mevcut.
+- Otomatik açıklamaların Türkçe yazımı düzeltildi; mevcut kayıtlar ve muhasebe hesaplamaları değiştirilmedi.

@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 181
+APP_VERSION = 182
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -1339,7 +1339,7 @@ def cari_movement_description(kind, category, description, payment, sale=None):
     note = str(description or "").strip()
     if sale is not None and kind == "Borç":
         concrete, m3, price, pump, _total, site, sale_note, _status, transport = sale
-        parts = [f"{concrete or 'Hazır beton'} · {format_m3(m3).translate(str.maketrans(',.', '.,'))} m³",
+        parts = [f"{(concrete + ' beton') if concrete and concrete.upper().startswith('C') else concrete or 'Hazır beton'} · {format_m3(m3).translate(str.maketrans(',.', '.,'))} m³",
                  f"{invoice_money(price)} TL/m³" if price else "Birim fiyat bekliyor"]
         if site:
             parts.append(f"Şantiye: {site}")
@@ -1353,7 +1353,10 @@ def cari_movement_description(kind, category, description, payment, sale=None):
     else:
         # Internal machine markers remain in the database; the linked record number
         # is shown as a friendly reference instead of technical syntax.
-        note = re.sub(r"\[(SATIŞ|ÇEK|FATURA):(\d+)\]", lambda m: f"({m[1].capitalize()} No: {m[2]})", note)
+        reference_names = {"SATIŞ":"Satış", "ÇEK":"Çek", "FATURA":"Fatura"}
+        note = re.sub(r"\[(SATIŞ|ÇEK|FATURA):(\d+)\]", lambda m: f"({reference_names[m[1]]} Kayıt No: {m[2]})", note)
+    note = re.sub(r"^Beton satış tahsilat(?:ı)?\s*#(\d+)", r"Beton satışı tahsilatı (Satış No: \1)", note, flags=re.IGNORECASE)
+    note = re.sub(r"^Beton satış #(\d+)", r"Beton satışı (Satış No: \1)", note, flags=re.IGNORECASE)
     if not note:
         note = str(category or "").strip() or "Açıklama girilmemiş"
     return note
@@ -1694,6 +1697,18 @@ class HoytasApp(tk.Tk):
         self.style.configure("Statement.Treeview.Heading", background="#174D30", foreground="#FFFFFF",
                              font=("Segoe UI", 10, "bold"), padding=(8,10))
         self.style.map("Statement.Treeview.Heading", background=[("active","#326C40")])
+        self.style.configure("Statement.TFrame", background="#F5F8F6")
+        self.style.configure("Statement.TLabel", background="#F5F8F6", foreground="#203D30")
+        self.style.configure("StatementTitle.TLabel", background="#F5F8F6", foreground="#174D30", font=("Segoe UI",19,"bold"))
+        self.style.configure("StatementPDF.TButton", background="#B4232B", foreground="#FFFFFF")
+        self.style.map("StatementPDF.TButton", background=[("active","#941C24")])
+        self.style.configure("StatementExcel.TButton", background="#217346", foreground="#FFFFFF")
+        self.style.map("StatementExcel.TButton", background=[("active","#185637")])
+        self.style.configure("CariCard.TNotebook", background="#F5F8F6", borderwidth=1)
+        self.style.configure("CariCard.TNotebook.Tab", background="#E8EEE9", foreground="#203D30",
+                             font=("Segoe UI",10,"bold"), padding=(12,9))
+        self.style.map("CariCard.TNotebook.Tab", background=[("selected","#174D30")],
+                       foreground=[("selected","#FFFFFF")])
         self.style.configure("CariSummary.TFrame", background="#E9F0E5")
         self.style.configure("CariSummary.TLabel", background="#E9F0E5", foreground="#174D30")
         self._build()
@@ -3502,19 +3517,30 @@ class HoytasApp(tk.Tk):
         for child in card.winfo_children():
             child.destroy()
         card._customer_id = cari_id
-        top = ttk.Frame(card, padding=(12, 8, 12, 8))
+        top = ttk.Frame(card, padding=(12, 8, 12, 6), style="Statement.TFrame")
         top.pack(fill="x")
-        header_actions = ttk.Frame(top)
-        header_actions.pack(fill="x", pady=(0, 4))
-        ttk.Button(header_actions, text="‹ Carilere Dön", command=self._return_from_cari_card).pack(side="left")
-        ttk.Button(header_actions, text="Cari Değiştir", command=self._show_statement_picker).pack(side="left", padx=6)
-        statement_title = ttk.Label(top, text="Cari Hesap Ekstresi", font=("Segoe UI", 10, "bold"), foreground="#174D30")
-        set_brand_logo(statement_title, max_size=28, compound="left")
-        statement_title.pack(anchor="w")
-        name = ttk.Label(top, text=unvan, font=("Segoe UI", 19, "bold"), foreground="#17354A")
-        name.pack(anchor="w")
-        top.bind("<Configure>", lambda event: name.configure(wraplength=max(event.width - 24, 1)))
+        header_actions = ttk.Frame(top, style="Statement.TFrame")
+        header_actions.pack(fill="x", pady=(0, 8))
+        statement_title = ttk.Label(header_actions, text="Cari Hesap Ekstresi", style="StatementTitle.TLabel")
+        set_brand_logo(statement_title, max_size=32, compound="left")
+        statement_title.pack(side="left", padx=(0,8))
+        header_tools = ttk.Frame(header_actions, style="Statement.TFrame")
+        header_tools.pack(side="right")
+        def arrange_header(event):
+            narrow = event.width < statement_title.winfo_reqwidth() + header_tools.winfo_reqwidth() + 16
+            if getattr(header_actions,"_narrow",None)==narrow:
+                return
+            header_actions._narrow=narrow
+            statement_title.pack_forget();header_tools.pack_forget()
+            if narrow:
+                statement_title.pack(anchor="w",pady=(0,4))
+                header_tools.pack(anchor="w")
+            else:
+                statement_title.pack(side="left",padx=(0,8))
+                header_tools.pack(side="right")
+        header_actions.bind("<Configure>",arrange_header)
         with connect() as c:
+            customer_info = c.execute("SELECT unvan,telefon,tur FROM cari WHERE id=?", (cari_id,)).fetchone() or (unvan,"","")
             open_invoice, unbilled_count, unbilled_amount = customer_invoice_totals(c, cari_id)
             totals=c.execute("SELECT toplam_borc,toplam_alacak FROM cari_bakiye WHERE cari_id=?",(cari_id,)).fetchone() or (0,0)
             moves = c.execute("""
@@ -3539,40 +3565,60 @@ class HoytasApp(tk.Tk):
             checks=c.execute("SELECT id,yon,COALESCE(banka,''),COALESCE(cek_no,''),vade,tutar,durum,COALESCE(notlar,'') FROM cek WHERE cari_id=? ORDER BY vade ASC,id ASC",(cari_id,)).fetchall()
         balance=totals[0]-totals[1]
         total_m3 = sum(safe_float(r[3] or 0) for r in sales)
-        summary = ttk.Frame(top, style="CariSummary.TFrame")
-        summary.pack(fill="x", pady=(6, 0))
+        # Same information hierarchy as the approved proposal: customer identity on
+        # the left, four equal summary cards on the right. No fabricated account code.
+        hero = ttk.Frame(top, style="Statement.TFrame")
+        hero.pack(fill="x")
+        hero.columnconfigure(0,weight=34,uniform="statement")
+        hero.columnconfigure(1,weight=66,uniform="statement")
+        info = tk.Frame(hero,bg="#FFFFFF",highlightbackground="#CEDBD1",highlightthickness=1,padx=12,pady=8)
+        info.grid(row=0,column=0,sticky="nsew",padx=(0,6))
+        tk.Label(info,text="Cari Bilgileri",bg="#FFFFFF",fg="#174D30",font=("Segoe UI",12,"bold")).pack(anchor="w")
+        info_name = tk.Label(info,text=customer_info[0],bg="#FFFFFF",fg="#203D30",font=("Segoe UI",11,"bold"),justify="left",anchor="w",wraplength=280)
+        info_name.pack(fill="x",pady=(4,0))
+        info.bind("<Configure>",lambda e:info_name.configure(wraplength=max(100,e.width-26)))
+        tk.Label(info,text=f"Telefon: {customer_info[1] or '—'}   |   {customer_info[2] or '—'}",bg="#FFFFFF",fg="#435C4D",font=("Segoe UI",9),anchor="w").pack(fill="x",pady=(4,4))
+        info_actions = ttk.Frame(info,style="Statement.TFrame")
+        info_actions.pack(fill="x")
+        ttk.Button(info_actions,text="‹ Carilere Dön",command=self._return_from_cari_card).pack(side="left")
+        ttk.Button(info_actions,text="Cari Değiştir",command=self._show_statement_picker).pack(side="left",padx=5)
+        summary = tk.Frame(hero,bg="#FFFFFF",highlightthickness=1,highlightbackground="#CEDBD1",padx=6,pady=6)
+        summary.grid(row=0,column=1,sticky="nsew")
         with connect() as payment_db:
             payment_details = customer_payment_details(payment_db, cari_id)
             cheque_details = {r[0]: cheque_detail_for_movement(payment_db, cari_id, r[2], r[4], r[5], r[6]) for r in moves}
-        metrics = [
-            ("Toplam Borç", f"{invoice_money(totals[0])} TL"),
-            ("Ödeme / Mahsup", f"{invoice_money(totals[1])} TL"),
-            ("Kalan Borç", f"{invoice_money(max(balance, 0))} TL"),
-        ]
-        if balance < 0:
-            metrics.append(("Fazla Ödeme Bakiyesi", f"{invoice_money(-balance)} TL"))
-        if sales:
-            metrics.append(("Toplam Beton", f"{format_m3(total_m3)} m³"))
+            invoice_numbers = dict(payment_db.execute("SELECT id,belge_no FROM fatura WHERE cari_id=?", (cari_id,)).fetchall())
         last_activity = max((row[1] for row in (*moves, *sales)), default="")
-        if last_activity:
-            metrics.append(("Son Hareket", display_date(last_activity)))
-        metric_palette = {"Toplam Borç": ("#FCE4E4", "#9B1C1C"),
-                          "Ödeme / Mahsup": ("#E4F5E9", "#216438"),
-                          "Kalan Borç": ("#E3EDFA", "#17354A"),
-                          "Fazla Ödeme Bakiyesi": ("#E4F5E9", "#216438")}
-        for column, (label, value) in enumerate(metrics):
-            summary.columnconfigure(column, weight=1, uniform="cari")
-            bg, fg = metric_palette.get(label, ("#F1F4F6", "#17354A"))
-            metric = tk.Frame(summary, background=bg, padx=10, pady=7)
-            metric.grid(row=0, column=column, sticky="nsew", padx=(0, 4))
-            tk.Label(metric, text=label, background=bg, foreground=fg,
-                     font=("Segoe UI", 9, "bold")).pack(anchor="w")
-            tk.Label(metric, text=value, background=bg, foreground=fg,
-                     font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        metrics = [
+            ("Toplam Borç", f"{invoice_money(totals[0])} TL", "#FCEAEA", "#9B1C1C"),
+            ("Tahsilat / Mahsup", f"{invoice_money(totals[1])} TL", "#E3F5E9", "#216438"),
+            ("Kalan Borç" if balance >= 0 else "Fazla Ödeme", f"{invoice_money(abs(balance))} TL", "#E5EDF9", "#17354A"),
+            ("İşlem", str(len(moves)), "#EFF3F0", "#203D30"),
+        ]
+        for column,(label,value,bg,fg) in enumerate(metrics):
+            summary.columnconfigure(column,weight=1,uniform="cari")
+            metric=tk.Frame(summary,bg=bg,padx=6,pady=6,highlightbackground="#D8E0DB",highlightthickness=1)
+            metric.grid(row=0,column=column,sticky="nsew",padx=3)
+            summary.rowconfigure(0,weight=1)
+            tk.Label(metric,text=label,bg=bg,fg=fg,font=("Segoe UI",10,"bold")).pack(expand=True,anchor="center")
+            amount=tk.Label(metric,text=value,bg=bg,fg=fg,font=("Segoe UI",14,"bold"),justify="center",wraplength=165)
+            amount.pack(expand=True,fill="x")
+            def fit_amount(e,widget=amount):
+                widget.configure(wraplength=max(65,e.width-12),font=("Segoe UI",14 if e.width>=160 else 11,"bold"))
+            metric.bind("<Configure>",fit_amount)
+        def arrange_hero(e):
+            # Use two rows on narrow screens rather than clipping amounts.
+            if e.width < 650:
+                info.grid_configure(row=0,column=0,columnspan=2,padx=0,pady=(0,4))
+                summary.grid_configure(row=1,column=0,columnspan=2)
+            else:
+                info.grid_configure(row=0,column=0,columnspan=1,padx=(0,6),pady=0)
+                summary.grid_configure(row=0,column=1,columnspan=1)
+        hero.bind("<Configure>",arrange_hero)
+        if sales or last_activity:
+            ttk.Label(top,text=f"Toplam beton: {format_m3(total_m3)} m³   |   Son hareket: {display_date(last_activity) if last_activity else '—'}",
+                      style="Statement.TLabel",padding=(2,2)).pack(anchor="w")
         payment_labels = customer_payment_lines(payment_details)
-        for items in (payment_labels[:3], payment_labels[3:]):
-            ttk.Label(top, text="   |   ".join(f"{label}: {invoice_money(amount / 100)} TL" for label, amount in items),
-                      style="CariSummary.TLabel", padding=(10,3)).pack(fill="x",pady=(2,0))
         if open_invoice:
             ttk.Label(top, text=(f"Faturalı kalan: {invoice_money(open_invoice / 100)} TL   |   "
                   f"Faturaya bağlanmamış: {unbilled_count} satış · {invoice_money(unbilled_amount / 100)} TL"),
@@ -3583,11 +3629,18 @@ class HoytasApp(tk.Tk):
         nb.add(mf, text=f"Tüm Hareketler ({len(moves)})")
         movement_actions = ttk.Frame(mf)
         movement_actions.pack(fill="x", pady=(0, 4))
-        mt = self._tree(mf, ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye"),
-                        ("ID", "Tarih", "Tür", "İşlem", "Açıklama / Belge", "Ödeme", "Borç (TL)", "Ödeme / Mahsup (TL)", "İşlem Sonu Bakiye"),
-                        (45, 92, 65, 90, 270, 90, 100, 120, 200), show_id=False,
+        mt = self._tree(mf, ("id", "tarih", "tur", "kategori", "aciklama", "odeme", "borc", "alacak", "bakiye", "belge", "islem"),
+                        ("Fiş No", "Tarih", "Tür", "Kategori", "Açıklama", "Ödeme", "Borç (TL)", "Tahsilat (TL)", "Bakiye (TL)", "Belge No", "İşlem Türü"),
+                        (75, 100, 65, 90, 265, 90, 105, 110, 155, 120, 140), show_id=False,
                         print_button=False)
-        mt.configure(style="Statement.Treeview")
+        mt.configure(style="Statement.Treeview",displaycolumns=("tarih","id","islem","belge","aciklama","borc","alacak","bakiye"))
+        mt.column("id",width=72,anchor="center",stretch=False)
+        mt.column("tarih",width=92,stretch=False)
+        mt.column("islem",width=114,minwidth=90)
+        mt.column("belge",width=108,minwidth=70)
+        mt.column("aciklama",width=355,minwidth=200)
+        mt.column("bakiye",width=156,minwidth=125)
+
         edit_movement = ttk.Button(movement_actions, text="Hareketi Düzenle",
                                    command=lambda: refresh_card(lambda _cari: self.edit_selected(mt, "hareket")))
         mt.bind("<<TreeviewSelect>>", lambda _event:
@@ -3616,6 +3669,9 @@ class HoytasApp(tk.Tk):
         sales_by_id = {int(r[0]): (r[2],r[3],r[4],r[5],r[6],r[9],r[8],r[7],r[10]) for r in sales}
         movement_rows = []
         amounts = {}
+        sale_documents={int(r[0]):r[11] for r in sales if r[11]}
+        cheque_documents={int(r[0]):r[3] for r in checks if r[3]}
+        linked_checks={int(r[0]):r for r in checks}
         for r in moves:
             amount = Decimal(str(r[6] or 0))
             debt = amount if r[2] == "Borç" else Decimal("0")
@@ -3623,20 +3679,43 @@ class HoytasApp(tk.Tk):
             bal += debt-credit
             sale = sales_by_id.get(linked_beton_sale_id(r[4]))
             description = cari_movement_description(r[2], r[3], r[4], r[5], sale)
-            if cheque_details[r[0]]:
+            check_marker = re.search(r"\[ÇEK:(\d+)\]",r[4] or "")
+            linked_check = linked_checks.get(int(check_marker[1])) if check_marker else None
+            if linked_check is not None and r[3]=="Çek":
+                _,direction,bank,number,due,_amount,status,notes=linked_check
+                detail=[f"{direction} çek",f"Banka: {bank or '—'}",
+                        f"Vade: {display_date(due) if due else '—'}",f"Durum: {status or '—'}"]
+                if notes:
+                    detail.append(f"Not: {notes}")
+                description=" · ".join(detail)
+            elif cheque_details[r[0]]:
                 description += " · " + cheque_details[r[0]]
             amounts[r[0]] = (debt, credit)
             mt._row_tags = getattr(mt, "_row_tags", {})
-            mt._row_tags[str(r[0])] = "debt_unpaid" if debt else "debt_closed" if credit else ("even" if len(movement_rows) % 2 == 0 else "odd")
+            mt._row_tags[str(r[0])] = "even" if len(movement_rows) % 2 == 0 else "odd"
+            marker = re.search(r"\[ÇEK:(\d+)\]",r[4] or "")
+            invoice_marker = re.search(r"\[FATURA:(\d+)\]",r[4] or "")
+            document = (cheque_documents.get(int(marker[1])) if marker else None) or (
+                invoice_numbers.get(int(invoice_marker[1])) if invoice_marker else None) or sale_documents.get(linked_beton_sale_id(r[4])) or "—"
+            operation = ("Beton satışı" if sale is not None and debt else
+                         ("Çek girişi" if credit else "Çek çıkışı") if r[3]=="Çek" else
+                         "Tahsilat" if credit and r[3]=="Tahsilat" else f"{r[3]} ({r[2]})")
             movement_rows.append((r[0],r[1],r[2],r[3],description,r[5] or "—",
                                   invoice_money(debt) if debt else "—",invoice_money(credit) if credit else "—",
-                                  cari_balance_label(bal, short=True)))
+                                  cari_balance_label(bal, short=True),document,operation))
         toolbar = mt._search_entry.master
-        mt._search_entry.configure(width=20)
+        mt._search_entry.configure(width=15)
+        for control in toolbar.winfo_children():
+            if isinstance(control,ttk.Button) and control.cget("text")=="Açıklamayı Gör":
+                control.pack_forget()
+                ttk.Button(movement_actions,text="Açıklamayı Gör",
+                           command=lambda:self._show_full_row_text(mt,("aciklama",))).pack(side="left",padx=4)
+            elif isinstance(control,ttk.Label):
+                control.configure(text="Ara:")
         filter_value = tk.StringVar(mf, value=movement_kind)
         card._movement_filter = (mt._search_var, filter_value)
         mt._search_var.set(movement_search)
-        picker = ttk.Combobox(toolbar, state="readonly", width=18, textvariable=filter_value,
+        picker = ttk.Combobox(toolbar, state="readonly", width=14, textvariable=filter_value,
                              values=("Tüm hareketler", "Borç", "Alacak", "Diğer kayıtlar"))
         picker.pack(side="left", padx=(8, 3))
         mt._row_filter = lambda r: (filter_value.get() == "Tüm hareketler" or
@@ -3649,9 +3728,9 @@ class HoytasApp(tk.Tk):
         end_date = tk.StringVar(mf, value=display_date(movement_period[1]) if movement_period[1] else "")
         card._movement_period = movement_period
         ttk.Label(dates, text="Tarih aralığı:").pack(side="left")
-        DateEntry(dates, textvariable=start_date, width=12).pack(side="left", padx=4)
+        DateEntry(dates, textvariable=start_date, width=10).pack(side="left", padx=4)
         ttk.Label(dates, text="–").pack(side="left")
-        DateEntry(dates, textvariable=end_date, width=12).pack(side="left", padx=4)
+        DateEntry(dates, textvariable=end_date, width=10).pack(side="left", padx=4)
         def apply_dates():
             try:
                 start = normalize_date(start_date.get()) if start_date.get().strip() else ""
@@ -3667,24 +3746,40 @@ class HoytasApp(tk.Tk):
             apply_dates()
         ttk.Button(dates, text="Uygula", command=apply_dates).pack(side="left", padx=4)
         ttk.Button(dates, text="Tümü", command=reset_dates).pack(side="left")
+        def arrange_filters(event, toolbar=toolbar, dates=dates):
+            # At wide widths the reference has a single filter line. On smaller
+            # displays leave the date controls above the search line.
+            visible=[w for w in toolbar.winfo_children() if w.winfo_manager()=="pack"]
+            available=event.width
+            required=dates.winfo_reqwidth()+sum(w.winfo_reqwidth()+10 for w in visible)+20
+            one_line=available>=required
+            if getattr(dates,"_one_line",None)==one_line:
+                return
+            dates._one_line=one_line
+            dates.pack_forget()
+            if one_line:
+                dates.pack(in_=toolbar,side="left",before=visible[0],padx=(0,8))
+            else:
+                dates.pack(fill="x",before=toolbar,pady=(0,3))
+        toolbar.bind("<Configure>",arrange_filters,add="+")
         kind_filter = mt._row_filter
         mt._row_filter = lambda r: kind_filter(r) and (
             not card._movement_period[0] or r[1] >= card._movement_period[0]) and (
             not card._movement_period[1] or r[1] <= card._movement_period[1])
         movement_detail_label = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
                            wraplength=900, padding=(8, 5))
-        movement_detail_label.pack(side="bottom", fill="x", pady=(4, 0), before=mt.master)
         mf.bind("<Configure>", lambda event: movement_detail_label.configure(wraplength=max(250, event.width - 24)), add="+")
         def selected_detail(_event=None):
             ids = mt.selection()
             if not ids:
-                movement_detail_label.configure(text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.")
+                movement_detail_label.pack_forget()
                 return
             row = mt.item(ids[0], "values")
-            movement_detail_label.configure(text=f"Fiş No {row[0]} | {row[3]} | {row[4]} | Ödeme: {row[5]}")
+            movement_detail_label.pack(side="bottom",fill="x",pady=(3,0),before=mt.master)
+            movement_detail_label.configure(text=f"Fiş No: {row[0]} | {row[3]} | Belge No: {row[9]} | {row[4]} | Ödeme: {row[5]}")
         mt.bind("<<TreeviewSelect>>", selected_detail, add="+")
-        movement_summary = ttk.Label(mf, style="CariSummary.TLabel", padding=(8, 6))
-        movement_summary.pack(side="bottom", fill="x", pady=(4, 0), before=movement_detail_label)
+        movement_summary = ttk.Label(mf, style="CariSummary.TLabel", font=("Segoe UI",10,"bold"), padding=(8, 6))
+        movement_summary.pack(side="bottom", fill="x", pady=(3, 0), before=mt.master)
         def update_movement_summary(rows):
             debit = sum((amounts[r[0]][0] for r in rows), Decimal("0"))
             credit = sum((amounts[r[0]][1] for r in rows), Decimal("0"))
@@ -3757,9 +3852,7 @@ class HoytasApp(tk.Tk):
                         (45, 100, 160, 140, 110, 140, 150, 250), show_id=False)
         self.fill_tree(ct, [(cid, direction, bank, number, due, f"{amount:,.2f}", status, notes)
                             for cid, direction, bank, number, due, amount, status, notes in checks])
-        if not checks:
-            nb.hide(cf)
-        else:
+        if checks:
             ttk.Button(ct._search_entry.master, text="PDF",
                        command=lambda: self._print_tree(ct, f"{unvan} – Bağlı Çekler",
                                                         print_dialog=False)).pack(side="right")
@@ -3822,11 +3915,32 @@ class HoytasApp(tk.Tk):
                                                         print_dialog=False)).pack(side="right")
         else:
             invoice_tree._search_entry.master.pack_forget()
-        if nb.tab(selected_tab, "state") != "hidden":
-            nb.select(selected_tab)
+        payment_rows = [row for row in movement_rows if row[2] == "Alacak"]
+        payment_frame = ttk.Frame(nb,padding=6)
+        nb.insert(2,payment_frame,text=f"Tahsilatlar ({len(payment_rows)})")
+        pay_actions=ttk.Frame(payment_frame)
+        pay_actions.pack(fill="x")
+        for items in (payment_labels[:3],payment_labels[3:]):
+            ttk.Label(payment_frame,text="   |   ".join(f"{label}: {invoice_money(amount / 100)} TL" for label,amount in items),
+                      style="CariSummary.TLabel",padding=(8,4)).pack(fill="x",pady=(2,0))
+        pt=self._tree(payment_frame,tuple(mt["columns"]),tuple(mt.heading(col,"text") for col in mt["columns"]),
+                      (75,100,65,90,265,90,105,110,155,120,140),show_id=False,print_button=False)
+        pt.configure(style="Statement.Treeview",displaycolumns=("tarih","id","islem","belge","aciklama","odeme","alacak"))
+        self.fill_tree(pt,payment_rows)
+        ttk.Button(pay_actions,text="Tahsilat Al",command=lambda:refresh_card(lambda customer:self._offer_payment_receipt("movement",self.cari_tahsilat(customer)),4)).pack(side="left")
+        pay_receipt=ttk.Button(pay_actions,text="Makbuz Al",state="disabled",command=lambda:self._movement_receipt(pt))
+        pay_receipt.pack(side="left",padx=6)
+        def payment_select(_event=None):
+            sel=pt.selection()
+            pay_receipt.configure(state="normal" if sel and pt.set(sel[0],"kategori") in ("Tahsilat","Tedarikçi Ödemesi") else "disabled")
+        pt.bind("<<TreeviewSelect>>",payment_select)
+        ttk.Button(pay_actions,text="PDF / Yazdır",command=lambda:self._print_tree(pt,f"{unvan} – Tahsilatlar")).pack(side="right")
+        ttk.Label(payment_frame,text=f"Toplam ödeme / mahsup: {invoice_money(totals[1])} TL",style="CariSummary.TLabel",padding=8).pack(side="bottom",fill="x",before=pt.master)
+        pages=(mf,sf,cf,invoice_frame,payment_frame)
+        nb.select(pages[selected_tab] if 0<=selected_tab<len(pages) else mf)
 
         def refresh_card(operation=None, tab=None):
-            current_tab = nb.index(nb.select()) if tab is None else tab
+            current_tab = tuple(map(str,pages)).index(nb.select()) if tab is None else tab
             if operation is not None:
                 operation(cari_context)
             self._render_cari_card(cari_context, current_tab)
@@ -3845,13 +3959,19 @@ class HoytasApp(tk.Tk):
 
         st.bind("<Double-1>", edit_sale)
 
-        self._action_menu(header_actions, "Cari İşlemleri", [
-            ("Çek Girişi", lambda: refresh_card(self.add_cek, 2)),
-            ("Cari Hareket Ekle", lambda: refresh_card(self.add_hareket, 0)),
-        ]).pack(side="right", padx=(4, 0))
-        ttk.Button(header_actions, text="Yenile", command=refresh_card).pack(side="right")
-        ttk.Button(header_actions, text="Excel Al", command=lambda:self.export_single_cari_excel(cari_id, unvan, preview=True)).pack(side="right", padx=4)
-        ttk.Button(header_actions, text="PDF Al", command=lambda:self.choose_cari_statement_pdf(cari_id)).pack(side="right")
+        self._action_menu(header_tools, "Cari İşlemleri", [
+            ("Çek Girişi",lambda: refresh_card(self.add_cek,2)),
+            ("Cari Hareket Ekle",lambda: refresh_card(self.add_hareket,0)),
+        ]).pack(side="left",padx=3)
+        ttk.Button(header_tools,text="Yenile",command=refresh_card).pack(side="left")
+        self._action_menu(header_tools,"Döküm Al",[
+            ("Cari Hesap Ekstresi PDF",lambda:self.choose_cari_statement_pdf(cari_id)),
+            ("Cari Hesap Ekstresi Excel",lambda:self.export_single_cari_excel(cari_id,unvan,preview=True)),
+            ("Ayrıntılı Hareket PDF",lambda:self.export_single_cari_pdf(cari_id,"Cari Hareket Dökümü")),
+            ("Görünen Hareketleri Yazdır",lambda:self._print_tree(mt,f"{unvan} – Cari Hareketleri")),
+        ]).pack(side="left",padx=4)
+        ttk.Button(header_tools,text="PDF Al",style="StatementPDF.TButton",command=lambda:self.choose_cari_statement_pdf(cari_id)).pack(side="left",padx=(0,4))
+        ttk.Button(header_tools,text="Excel Al",style="StatementExcel.TButton",command=lambda:self.export_single_cari_excel(cari_id,unvan,preview=True)).pack(side="left")
         with connect() as audit_db:
             missing_sales, wrong_sales, ambiguous_sales = audit_beton_cari_amounts(audit_db, cari_id)
         if missing_sales or wrong_sales or ambiguous_sales:
