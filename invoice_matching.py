@@ -73,7 +73,7 @@ def selected_sales(db, customer, sale_ids, movement_index):
 
 def invoice_quote(db, customer, invoice_id):
     row = db.execute("""SELECT tarih,belge_no,tahsil_edilecek,odenen,belge_bilgileri,miktar_m3
-        FROM fatura WHERE id=? AND cari_id=? AND durum<>'İptal edildi'""", (invoice_id, customer)).fetchone()
+        FROM fatura WHERE id=? AND cari_id=? AND durum NOT IN ('İptal edildi','EDM Arşiv')""", (invoice_id, customer)).fetchone()
     if row is None or stored_details(row[4]).get("cari_isleme") or db.execute(
             "SELECT 1 FROM beton_satis WHERE fatura_id=? LIMIT 1", (invoice_id,)).fetchone():
         raise ValueError("Fatura bu cariye ait, açık ve henüz cariye işlenmemiş olmalıdır.")
