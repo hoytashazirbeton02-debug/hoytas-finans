@@ -14,11 +14,22 @@ def verify():
     errors=[]
     app.report_callback_exception=lambda *args:errors.append(args)
     try:
-        app.state("normal")
-        app.tk.call("tk","scaling",96/72)
-        app.geometry("1440x800")
         app.update()
-        assert app.sidebar.winfo_ismapped()
+        app.state("normal")
+        app.update()
+        app.tk.call("tk","scaling",96/72)
+        # Hosted Windows runners can have a 1024x768 virtual desktop.
+        # Explicitly allow an off-screen test window so we exercise the true
+        # wide-layout widget tree, not the compact fallback imposed by the WM.
+        app.maxsize(2000,1200)
+        app.geometry("1440x800+0+0")
+        app.update()
+        app.update_idletasks()
+        app.update()
+        assert app.workspace_body.winfo_width() >= max(1080,app.winfo_fpixels("10i")), (
+            app.geometry(), app.workspace_body.winfo_width(), app.winfo_screenwidth(),
+            app.winfo_fpixels("10i"), app.state())
+        assert app.sidebar.winfo_ismapped(), (app.geometry(), app.workspace_body.winfo_width())
         assert not app.module_navigation.winfo_ismapped()
         assert app.tabs.master is app.workspace
         assert app.workspace.winfo_rootx() >= app.sidebar.winfo_rootx()+app.sidebar.winfo_width()
