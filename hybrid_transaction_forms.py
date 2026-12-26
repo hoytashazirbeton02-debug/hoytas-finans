@@ -106,12 +106,16 @@ class TransactionForm:
                  font=("Segoe UI", 14, "bold")).pack(side="left")
         tk.Label(head, text="Beton Satışları" if sale else "Cari Hesaplar", bg=DARK,
                  fg="#C5DECE", font=("Segoe UI", 10)).pack(side="right")
-        footer = tk.Frame(win, bg=WHITE, padx=24, pady=10, highlightbackground=BORDER, highlightthickness=1)
-        footer.pack(side="bottom", fill="x")
-        tk.Label(footer, text="Tab: Sonraki alan   •   Esc: İptal   •   Ctrl+Enter: Kaydet",
-                 bg=WHITE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
-        self.button(footer, "Satışı Kaydet" if sale else "Tahsilatı Kaydet", self.save, primary=True).pack(side="right", padx=(8, 0))
-        self.button(footer, "İptal", self.close).pack(side="right")
+        # Fixed actions at the TOP, not beside the taskbar or in the scrolling content.
+        actions = tk.Frame(win, bg=WHITE, padx=16, pady=6, highlightbackground=BORDER, highlightthickness=1)
+        actions.pack(side="top", fill="x")
+        self.action_bar = actions
+        self.save_button = self.button(actions, "Satışı Kaydet" if sale else "Tahsilatı Kaydet", self.save, primary=True)
+        self.save_button.pack(side="left", padx=(0, 8))
+        self.cancel_button = self.button(actions, "İptal", self.close)
+        self.cancel_button.pack(side="left")
+        tk.Label(actions, text="Ctrl+Enter: Kaydet   •   Esc: İptal",
+                 bg=WHITE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(14, 0))
 
         # The form scrolls as necessary on smaller screens, while actions stay visible.
         viewport = tk.Frame(win, bg=BG)
