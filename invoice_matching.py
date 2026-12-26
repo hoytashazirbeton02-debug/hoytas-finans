@@ -103,6 +103,16 @@ def manual_invoice_debit(db, customer, payable, movement_id):
 def post_invoice(db, customer, invoice_id, invoice, sales, manual=None):
     """Apply only the net difference. Persist all rows in the caller's transaction."""
     day, number, payable, paid, stored, quantity = invoice
+    source = stored_details(stored).get("edm")
+    if source:
+        matches = db.execute("SELECT id FROM cari WHERE TRIM(COALESCE(vergi_no,''))=? AND tur IN ('Müşteri','Diğer')", (source.get("alici_vkn"),)).fetchall()
+        if matches != [(customer,)]:
+            raise ValueError("EDM alıcı VKN/TCKN cariyle artık eşleşmiyor.")
+        # Prevent a second imported doc from posting if two PCs imported before syncing.
+        for other_id, other_no, other_info in db.execute("SELECT id,belge_no,belge_bilgileri FROM fatura WHERE id<>?", (invoice_id,)):
+            other = stored_details(other_info).get("edm") or {}
+            if other.get("uuid")==source.get("uuid") or (other.get("satici_vkn")==source.get("satici_vkn") and str(other_no).casefold()==str(number).casefold()):
+                raise ValueError("Mükerrer EDM faturası bulundu. Cari işlem durduruldu.")
     if sales and abs(quantity - sum(row[2] for row in sales)) > 0.000001:
         raise ValueError("Faturanın miktarı seçili beton satışlarının toplamına eşit olmalıdır.")
     sale_debt = sum(cents(row[3]) for row in sales)
@@ -136,6 +146,8 @@ def post_invoice(db, customer, invoice_id, invoice, sales, manual=None):
                                "manuel_borc_kurus": manual_debt}
     db.execute("UPDATE fatura SET belge_bilgileri=? WHERE id=?",
                (json.dumps(details, ensure_ascii=False), invoice_id))
+    if source:
+        db.execute("UPDATE fatura SET durum='EDM cariye işlendi' WHERE id=?",(invoice_id,))
 
 def record_is_posted(db, table, record_id):
     if table == "beton_satis":
@@ -145,7 +157,7 @@ def record_is_posted(db, table, record_id):
         return bool(row and re.search(r"\[FATURA:\d+\]$", row[0] or ""))
     if table == "fatura":
         row = db.execute("SELECT belge_bilgileri FROM fatura WHERE id=?", (record_id,)).fetchone()
-        return bool(row and stored_details(row[0]).get("cari_isleme"))
+        return bool(row and (stored_details(row[0]).get("cari_isleme") or stored_details(row[0]).get("edm")))
     return False
 
 
@@ -188,3 +200,4 @@ def customer_invoice_totals(db, customer):
                        if stored_details(info).get("cari_isleme"))
     unbilled = uninvoiced_sales(db, customer)
     return open_invoice, len(unbilled), sum(cents(row[4]) for row in unbilled)
+
