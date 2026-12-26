@@ -1,0 +1,7 @@
+HOYTAŞ v178
+- Fatura giriş ekranı: kurumsal renkler, geniş cari/belge alanı, mal/hizmet bilgileri ve anlık KDV/tevkifat/net toplam özeti.
+- Cari borç etkisi açıkça gösterilir; kaydet/iptal sabit sağ altta.
+- PDF tablolarında okunaklı başlık, sağa hizalı tutarlar ve belirgin toplamlar.
+- Excel raporlarında düzenli sütunlar, açıklama satırları, A4 baskı, sayfa numarası ve toplam satırı.
+- EDM arşiv PDF içeriği Excel'e ham veri olarak yazılmaz. Orijinal belge korunur.
+- Cari/borç/tahsilat verisi ve şema değişmez.
