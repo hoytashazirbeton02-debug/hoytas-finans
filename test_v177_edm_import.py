@@ -62,4 +62,36 @@ def verify():
         assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
     print("EDM XML parsing, validation, duplicate prevention and net-only cari posting passed")
 
-if __name__=="__main__":verify()
+def desktop():
+    import tkinter as tk
+    from tkinter import ttk
+    from hybrid_invoice_ui import draft_summary
+    from test_v174_window_layout import assert_visible
+    root=tk.Tk()
+    fields=[("tarih","Fatura tarihi","entry",None),("cari","Cari","combo",["1 - Test"]),
+            ("belge","Belge no","entry",None),("aciklama","Açıklama","entry",None),
+            ("miktar","Miktar","entry",None),("fiyat","Birim fiyat","entry",None),
+            ("kdv","KDV","combo",["20","10"]),("tur","Fatura türü","combo",["Normal","Tevkifatlı"]),
+            ("kod","Tevkifat","withholding_code",list(h.WITHHOLDING_LABELS))]
+    errors=[]
+    def inspect():
+        win=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        try:
+            panel=win._invoice_summary
+            texts=[w.cget("text") for w in panel.winfo_children() if isinstance(w,ttk.Label)]
+            assert "36.000,00 TL" in texts,texts
+            buttons={w.cget("text"):w for w in win._form_actions.winfo_children() if isinstance(w,ttk.Button)}
+            assert_visible(buttons["Kaydet"],win);assert_visible(buttons["İptal"],win)
+        except Exception as e:errors.append(e)
+        finally:win.destroy()
+    try:
+        root.after(350,inspect)
+        result=h.HoytasApp.prompt(root,"Yeni Satış Faturası Taslağı",fields,{"miktar":"10","fiyat":"3000"})
+        assert result is None and not errors,errors
+    finally:root.destroy()
+
+if __name__=="__main__":
+    import sys
+    verify()
+    if "--desktop" in sys.argv:desktop()
+
