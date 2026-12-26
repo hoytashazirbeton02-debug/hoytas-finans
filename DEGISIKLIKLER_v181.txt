@@ -1,0 +1,5 @@
+HOYTAŞ v181
+- Cari Hesap Ekstresi sol menüsü cari seçilmemişken doğrudan arama ve seçim ekranını açar; küçük ekran menüsü de aynı işlevi kullanır.
+- Cari Değiştir, çift tık, Enter ve Ekstreyi Aç seçenekleri.
+- Cari listesi ve ekstre kurumsal koyu yeşil tablo başlıklarıyla tutarlı; ödeme satırları ayrı renkte ve hareket özeti görünür.
+- Cari hesaplama, gerçek kayıtlar ve veritabanı şeması değiştirilmedi.

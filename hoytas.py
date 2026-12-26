@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 180
+APP_VERSION = 181
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -2162,7 +2162,7 @@ class HoytasApp(tk.Tk):
             self.fatura_tab: "Satış Faturaları", self.gelen_fatura_tab: "Alış Faturaları",
             self.kasa_tab: "Nakit Kasa", self.stok_hareket_tab: "Stok Hareketleri",
             self.maas_tab: "Maaş Ödemeleri", self.banka_tab: "Banka İşlemleri",
-            self.cari_card_page: "Cari Kartı",
+            self.cari_card_page: "Cari Hesap Ekstresi",
             self.debt_report_tab: "Güncel Borç Dökümü",
         }
         for frame, title in modules.items():
@@ -2181,7 +2181,7 @@ class HoytasApp(tk.Tk):
         nav_items = [overview]
         nav_groups = {str(self.dashboard): overview}
         for label, frames in (
-            ("Cari", (self.cari_tab, self.borc_takip_tab, self.debt_report_tab, self.alisveris_cari_tab)),
+            ("Cari", (self.cari_tab, self.borc_takip_tab, self.debt_report_tab, self.alisveris_cari_tab, self.cari_card_page)),
             ("Beton", (self.beton_tab, self.mastarci_tab)),
             ("Çekler", (self.cek_tab,)),
             ("Kasa ve Banka", (self.kasa_tab, self.banka_tab, self.hareket_tab)),
@@ -2190,7 +2190,8 @@ class HoytasApp(tk.Tk):
             ("Diğer", (self.stok_tab, self.stok_hareket_tab)),
         ):
             button = self._action_menu(nav, label, [
-                (modules[frame], lambda page=frame: self._open_module(page)) for frame in frames
+                (modules[frame], self._sidebar_open_statement if frame is self.cari_card_page else
+                 lambda page=frame: self._open_module(page)) for frame in frames
             ])
             button.configure(direction="below", style="Navigation.TMenubutton", width=0,
                              takefocus=True)
@@ -2365,13 +2366,92 @@ class HoytasApp(tk.Tk):
         self._highlight_sidebar()
 
     def _sidebar_open_statement(self):
-        if getattr(self.cari_card_page,"_customer_id",None) is not None and self.tabs.tab(self.cari_card_page,"state") != "hidden":
-            self._open_module(self.cari_card_page)
-        elif self.cari_tree.selection():
+        # Only use an explicitly selected row on the currently visible customer list.
+        # Otherwise open the statement's own customer chooser, never silently return
+        # to the same list or reopen a stale customer from another module.
+        if self.tabs.select() == str(self.cari_tab) and self.cari_tree.selection():
             self.show_cari_hareketleri()
+        elif self.tabs.select() == str(self.cari_card_page) and getattr(self.cari_card_page, "_customer_id", None) is None:
+            self._statement_picker_tree._search_entry.focus_set()
         else:
-            self._open_module(self.cari_tab)
-            self.after_idle(lambda:self.cari_search_entry.focus_set())
+            self._show_statement_picker()
+
+    def _show_statement_picker(self):
+        card = self.cari_card_page
+        for child in card.winfo_children():
+            child.destroy()
+        card._customer_id = None
+        top = ttk.Frame(card, padding=(12,12,12,4))
+        top.pack(fill="x")
+        ttk.Button(top, text="‹ Carilere Dön", command=self._return_from_cari_card).pack(side="right")
+        title = ttk.Label(top, text="Cari Hesap Ekstresi", font=("Segoe UI",21,"bold"), foreground="#174D30")
+        set_brand_logo(title, max_size=34, compound="left")
+        title.pack(anchor="w")
+        ttk.Label(top, text="Cari adını yazıp arayın veya listeden seçin. Ekstreyi Aç ile tüm hareketleri ve dökümleri görüntüleyin.",
+                  foreground="#315B46", wraplength=760, padding=(0,6)).pack(anchor="w")
+        body = ttk.Frame(card, padding=(12,0,12,12))
+        body.pack(fill="both", expand=True)
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", side="top")
+        count = ttk.Label(actions, style="CariSummary.TLabel", padding=(8,6))
+        count.pack(side="left")
+        open_button = ttk.Button(actions, text="Ekstreyi Aç", state="disabled")
+        open_button.pack(side="right")
+        tree = self._tree(body, ("id","unvan","tur","borc","alacak","bakiye"),
+                          ("ID","Cari Adı / Ünvanı","Tür","Toplam Borç (TL)","Ödeme / Mahsup (TL)","Net Bakiye (TL)"),
+                          (1,300,100,140,155,145), show_id=False, search_label="Cari Ara:", print_button=False)
+        tree.configure(style="Statement.Treeview", selectmode="browse")
+        self._statement_picker_tree = tree
+        def update_action(_event=None):
+            if tree.selection() or len(tree.get_children()) == 1:
+                open_button.state(["!disabled"])
+            else:
+                open_button.state(["disabled"])
+        def open_selected(_event=None):
+            selected = tree.selection() or tree.get_children()
+            if not selected or (not tree.selection() and len(selected) != 1):
+                return
+            customer_id = int(tree.set(selected[0],"id"))
+            with connect() as db:
+                row = db.execute("SELECT unvan FROM cari WHERE id=? AND arsivli=0",(customer_id,)).fetchone()
+            if row is None:
+                self._refresh_statement_picker()
+                return messagebox.showinfo("Cari bulunamadı","Cari artık aktif listede değil.", parent=self)
+            self.show_cari_hareketleri((customer_id,row[0]))
+            return "break"
+        def open_row(event):
+            row = tree.identify_row(event.y)
+            if row:
+                tree.selection_set(row)
+                return open_selected()
+        open_button.configure(command=open_selected)
+        tree.bind("<<TreeviewSelect>>", update_action)
+        tree.bind("<Double-1>",open_row)
+        tree.bind("<Return>",open_selected)
+        tree._search_entry.bind("<Return>",open_selected)
+        # Read-only chooser: no edit/delete menu on right click.
+        tree.bind("<Button-3>",lambda _event:"break")
+        tree.bind("<Control-Button-1>",lambda _event:"break")
+        def update_count(rows):
+            count.configure(text=f"{len(rows)} cari listeleniyor")
+            # The search callback runs before rows are redrawn.
+            self.after_idle(lambda: update_action() if tree.winfo_exists() else None)
+        tree._on_search = update_count
+        self._refresh_open_cari_card = self._refresh_statement_picker
+        self._refresh_statement_picker()
+        self._open_module(card)
+        tree._search_entry.focus_set()
+
+    def _refresh_statement_picker(self):
+        tree = getattr(self,"_statement_picker_tree",None)
+        if tree is None or not tree.winfo_exists():
+            return
+        with connect() as db:
+            rows = db.execute("""SELECT c.id,c.unvan,c.tur,b.toplam_borc,b.toplam_alacak,b.bakiye
+                FROM cari c JOIN cari_bakiye b ON b.cari_id=c.id
+                WHERE c.arsivli=0 ORDER BY c.unvan COLLATE NOCASE""").fetchall()
+        self.fill_tree(tree,[(cid,name,kind,invoice_money(debt or 0),invoice_money(paid or 0),invoice_money(balance or 0))
+                             for cid,name,kind,debt,paid,balance in rows])
 
     def _toggle_sidebar_group(self, group, *, keep=False):
         wanted = group if keep or self._sidebar_expanded != group else None
@@ -3427,6 +3507,7 @@ class HoytasApp(tk.Tk):
         header_actions = ttk.Frame(top)
         header_actions.pack(fill="x", pady=(0, 4))
         ttk.Button(header_actions, text="‹ Carilere Dön", command=self._return_from_cari_card).pack(side="left")
+        ttk.Button(header_actions, text="Cari Değiştir", command=self._show_statement_picker).pack(side="left", padx=6)
         statement_title = ttk.Label(top, text="Cari Hesap Ekstresi", font=("Segoe UI", 10, "bold"), foreground="#174D30")
         set_brand_logo(statement_title, max_size=28, compound="left")
         statement_title.pack(anchor="w")
@@ -3546,7 +3627,7 @@ class HoytasApp(tk.Tk):
                 description += " · " + cheque_details[r[0]]
             amounts[r[0]] = (debt, credit)
             mt._row_tags = getattr(mt, "_row_tags", {})
-            mt._row_tags[str(r[0])] = "debt_unpaid" if bal > 0 else "debt_closed"
+            mt._row_tags[str(r[0])] = "debt_unpaid" if debt else "debt_closed" if credit else ("even" if len(movement_rows) % 2 == 0 else "odd")
             movement_rows.append((r[0],r[1],r[2],r[3],description,r[5] or "—",
                                   invoice_money(debt) if debt else "—",invoice_money(credit) if credit else "—",
                                   cari_balance_label(bal, short=True)))
@@ -3592,7 +3673,7 @@ class HoytasApp(tk.Tk):
             not card._movement_period[1] or r[1] <= card._movement_period[1])
         movement_detail_label = ttk.Label(mf, text="Bir hareket seçerek açıklamanın tamamını görebilirsiniz.",
                            wraplength=900, padding=(8, 5))
-        movement_detail_label.pack(fill="x", pady=(4, 0))
+        movement_detail_label.pack(side="bottom", fill="x", pady=(4, 0), before=mt.master)
         mf.bind("<Configure>", lambda event: movement_detail_label.configure(wraplength=max(250, event.width - 24)), add="+")
         def selected_detail(_event=None):
             ids = mt.selection()
@@ -3603,7 +3684,7 @@ class HoytasApp(tk.Tk):
             movement_detail_label.configure(text=f"Fiş No {row[0]} | {row[3]} | {row[4]} | Ödeme: {row[5]}")
         mt.bind("<<TreeviewSelect>>", selected_detail, add="+")
         movement_summary = ttk.Label(mf, style="CariSummary.TLabel", padding=(8, 6))
-        movement_summary.pack(fill="x", pady=(4, 0))
+        movement_summary.pack(side="bottom", fill="x", pady=(4, 0), before=movement_detail_label)
         def update_movement_summary(rows):
             debit = sum((amounts[r[0]][0] for r in rows), Decimal("0"))
             credit = sum((amounts[r[0]][1] for r in rows), Decimal("0"))
@@ -4462,6 +4543,7 @@ class HoytasApp(tk.Tk):
         self.cari_tree = self._tree(self.cari_tab, ("id","tur","unvan","telefon","vergi_no","borc","alacak","bakiye"),
                                     ("ID","Tür","Ünvan","Telefon","Vergi No","Borç (TL)","Ödeme / Mahsup (TL)","Net Bakiye (TL)"),
                                     (45,85,255,120,110,115,130,125), show_id=False, print_button=False)
+        self.cari_tree.configure(style="Statement.Treeview")
         self.cari_search = self.cari_tree._search_var
         self.cari_search_entry = self.cari_tree._search_entry
         self.cari_arsiv_goster = tk.BooleanVar(value=False)
@@ -7535,6 +7617,9 @@ class HoytasApp(tk.Tk):
             self.refresh_borc_takip()
         elif page == str(self.debt_report_tab):
             self.refresh_debt_report()
+        elif page == str(self.cari_card_page):
+            if getattr(self.cari_card_page,"_customer_id",None) is None:
+                self._refresh_statement_picker()
         elif page == str(self.dashboard):
             self.refresh_dashboard()
         elif page == str(self.alisveris_cari_tab):
