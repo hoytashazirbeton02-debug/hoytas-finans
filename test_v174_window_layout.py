@@ -3,12 +3,15 @@ import os
 import sys
 import tkinter as tk
 from tkinter import ttk
-from hybrid_window_layout import safe_outer_rect, windows_work_area
+from hybrid_window_layout import safe_outer_rect, windows_work_area, client_fills_work_area, fit_work_area, client_work_area
 import hoytas as h
 
 
 def verify_work_area(window):
     if os.name == "nt":
+        if window.state() == "zoomed":
+            assert client_fills_work_area(window), client_work_area(window)
+            return
         import ctypes
         from ctypes import wintypes
         user32, hwnd, work = windows_work_area(window)
@@ -36,6 +39,15 @@ def assert_visible(widget, window):
 def desktop():
     root = tk.Tk()
     root.tk.call("tk","scaling",2.0)
+    # The main window must be genuinely maximized, not a smaller normal window.
+    if os.name == "nt":
+        fit_work_area(root)
+        root.update()
+        assert root.state() == "zoomed", (root.state(), client_work_area(root))
+        assert client_fills_work_area(root), client_work_area(root)
+        root.state("normal")
+        root.geometry("900x600+20+20")
+        root.update()
     errors = []
     root.report_callback_exception = lambda *error: errors.append(error)
     fields = [(f"field{i}", f"Alan {i+1}", "entry", None) for i in range(28)]
