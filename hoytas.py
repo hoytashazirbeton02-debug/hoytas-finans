@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 177
+APP_VERSION = 178
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -61,7 +61,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py", "hybrid_invoice_form.py", "hybrid_report_style.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -2075,11 +2075,11 @@ class HoytasApp(tk.Tk):
 
     def _build_fatura(self):
         bar=ttk.Frame(self.fatura_tab); bar.pack(fill="x")
-        ttk.Label(bar,text="Fatura / Belge Taslakları",font=("Segoe UI",16,"bold")).pack(side="left")
+        ttk.Label(bar,text="Satış Faturaları ve EDM Arşivi",font=("Segoe UI",16,"bold")).pack(side="left")
         ttk.Button(bar,text="Yeni Fatura Taslağı",command=self.add_fatura).pack(side="right")
         ttk.Button(bar,text="EDM PDF Yükle",command=self.import_edm_invoice).pack(side="right", padx=6)
         ttk.Button(bar, text="Fatura Türleri ve Mevzuat", command=self.show_invoice_tax_options).pack(side="right", padx=6)
-        ttk.Label(self.fatura_tab, text="Satış taslakları cari karta bağlıdır. Önizleme ve cari kontrolü yerel olarak yapılır.",
+        ttk.Label(self.fatura_tab, text="Taslak ve EDM arşiv belgeleri cari karta bağlıdır. EDM arşivi cari borcu değiştirmez.",
                   foreground="#7a4b00", wraplength=900).pack(anchor="w", pady=(8, 0))
         row = ttk.Frame(self.fatura_tab)
         row.pack(fill="x", pady=8)
@@ -3635,9 +3635,13 @@ class HoytasApp(tk.Tk):
         window.title("PDF Önizleme")
         window.transient(self)
         window.resizable(False, False)
+        header=tk.Frame(window,bg="#174D30",padx=18,pady=12)
+        header.pack(fill="x")
+        tk.Label(header,text="HOYTAŞ  |  PDF Önizleme",bg="#174D30",fg="white",font=("Segoe UI",12,"bold")).pack(anchor="w")
         frame = ttk.Frame(window, padding=18)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=f"{report_type} önizlemesi {viewer} ile açıldı.",
+        ttk.Label(frame,text=report_type,font=("Segoe UI",14,"bold"),wraplength=450).pack(anchor="w",pady=(0,8))
+        ttk.Label(frame,text=f"Önizleme {viewer} ile açıldı. Kontrol ettikten sonra kaydedebilir veya yazdırabilirsiniz.",
                   wraplength=450).pack(anchor="w", pady=(0, 12))
         status = tk.StringVar(window)
         ttk.Label(frame, textvariable=status, wraplength=450).pack(anchor="w")
@@ -3660,8 +3664,8 @@ class HoytasApp(tk.Tk):
 
         if os.name == "nt":
             ttk.Button(buttons, text="Yazdır", command=print_pdf).pack(side="left", padx=(0, 8))
-        ttk.Button(buttons, text="PDF Kaydet", command=choose_save).pack(side="left", padx=(0, 8))
         ttk.Button(buttons, text="Kapat", command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text="PDF Kaydet", command=choose_save).pack(side="right", padx=(0,8))
         window.bind("<Escape>", lambda event: window.destroy())
         previous_grab = self.grab_current()
         window.grab_set()
@@ -3900,11 +3904,12 @@ class HoytasApp(tk.Tk):
                         table._row_tags[str(i)]=palette[color][0]
                 self.fill_tree(table,displayed)
             else:
-                titles = [str(cell.value or "") for cell in sheet[1]]
+                header_row = getattr(sheet,"_hoytas_header_row",1)
+                titles = [str(cell.value or "") for cell in sheet[header_row]]
                 columns = tuple(f"col{i}" for i in range(len(titles)))
                 table = self._tree(page, columns, titles, print_button=False)
                 self.fill_tree(table, [tuple("" if value is None else value for value in row)
-                                       for row in sheet.iter_rows(min_row=2, values_only=True)])
+                                       for row in sheet.iter_rows(min_row=header_row+1, values_only=True)])
         if getattr(workbook, "_hoytas_debt_report", False):
             notebook.select(workbook.index(workbook.active))
         approved = False
@@ -3915,9 +3920,9 @@ class HoytasApp(tk.Tk):
             window.destroy()
 
         buttons = ttk.Frame(window, padding=(10, 6, 10, 6))
-        buttons.pack(fill="x", before=notebook)
-        ttk.Button(buttons, text="Excel Kaydet", command=approve).pack(side="left")
-        ttk.Button(buttons, text="Vazgeç", command=window.destroy).pack(side="left", padx=6)
+        buttons.pack(side="bottom", fill="x", before=notebook)
+        ttk.Button(buttons, text="Vazgeç", command=window.destroy).pack(side="right", padx=6)
+        ttk.Button(buttons, text="Excel Kaydet", command=approve).pack(side="right")
         window.bind("<Escape>", lambda _event: window.destroy())
         previous = self.grab_current()
         window.grab_set()
@@ -3960,6 +3965,8 @@ class HoytasApp(tk.Tk):
                 sheet.column_dimensions[cells[0].column_letter].width = max(14, min(45, max(
                     len(str(cell.value or "")) + 2 for cell in cells)))
             fit_description_columns(sheet)
+            from hybrid_report_style import report_sheet
+            report_sheet(sheet)
             if not self._preview_excel(workbook, parent):
                 return
             path = filedialog.asksaveasfilename(parent=parent, title="Beton Satışları Excel Kaydet",
@@ -4144,6 +4151,9 @@ class HoytasApp(tk.Tk):
             for sheet in (sh, ss, sc):
                 fit_description_columns(sheet)
             prepare_cari_excel_print_layout(wb, logo_path)
+            from hybrid_report_style import report_sheet
+            for report_ws in wb.worksheets:
+                report_sheet(report_ws, summary=report_ws is summary)
             if preview and not self._preview_excel(wb, self):
                 return
             path = filedialog.asksaveasfilename(parent=self, title=f"Cari Hesap Ekstresi – {unvan} – Excel Kaydet",
@@ -4789,6 +4799,8 @@ class HoytasApp(tk.Tk):
             sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
             sheet.page_setup.fitToHeight = 0
             sheet.print_title_rows = "1:2"
+            from hybrid_report_style import report_sheet
+            report_sheet(sheet, header_row=2)
             if not self._preview_excel(workbook, self):
                 return
             path = filedialog.asksaveasfilename(parent=self, title="Tedarikçi Ekstresi Excel Kaydet",
@@ -5638,6 +5650,9 @@ class HoytasApp(tk.Tk):
     def prompt(self, title, fields, initial=None):
         initial = initial or {}
         field_keys = {key for key, *_ in fields}
+        if title == "Yeni Satış Faturası Taslağı" and {"cari","belge","kdv","tur"} <= field_keys:
+            from hybrid_invoice_form import show_invoice_form
+            return show_invoice_form(self, title, fields, initial, sys.modules[__name__])
         if ((title == "Yeni Beton Satışı" and {"cari", "m3", "fiyat"} <= field_keys)
                 or (title.startswith("Cari Tahsilat - ") and "_cari_id" in initial)):
             from hybrid_transaction_forms import show_transaction_form
@@ -6721,7 +6736,7 @@ class HoytasApp(tk.Tk):
             ("kdv", "KDV oranı (%)", "combo", ["20","10","1","0"]),
             ("tur", "Fatura türü", "combo", ["Normal", "Tevkifatlı"]),
             ("kod", "GİB işlem kodu · işlem adı · oran", "withholding_code", list(WITHHOLDING_LABELS))
-        ])
+        ], {"_invoice_lines": lines, "_invoice_post": post})
         if not d:
             return
         try:
@@ -7413,12 +7428,12 @@ class HoytasApp(tk.Tk):
 
     def pdf_menu(self):
         with connect() as c: cariler=c.execute("SELECT id,unvan FROM cari ORDER BY unvan").fetchall()
-        choices=[*CARI_STATEMENT_REPORTS,"Gelir-Gider Raporu","Çek Listesi","Alınan Çekler Dökümü","Verilen Çekler Dökümü",*CHEQUE_STATUS_REPORTS,"Fatura Taslağı PDF","Gelen Alış Faturaları","Kasa ve Banka Raporu"]
+        choices=[*CARI_STATEMENT_REPORTS,"Beton Satışları Dökümü","Gelir-Gider Raporu","Çek Listesi","Alınan Çekler Dökümü","Verilen Çekler Dökümü",*CHEQUE_STATUS_REPORTS,"Fatura Taslağı PDF","Gelen Alış Faturaları","Kasa ve Banka Raporu"]
         d=self.prompt("PDF Raporu Oluştur",[("rapor","Rapor Türü","combo",choices)])
         if not d: return
         cari_id=None
         if d["rapor"]=="Fatura Taslağı PDF":
-            with connect() as c: invoices=c.execute("SELECT id,COALESCE(belge_no,'Belgesiz'),tarih FROM fatura ORDER BY id DESC").fetchall()
+            with connect() as c: invoices=c.execute("SELECT id,COALESCE(belge_no,'Belgesiz'),tarih FROM fatura WHERE durum<>'EDM Arşiv' ORDER BY id DESC").fetchall()
             if not invoices: return messagebox.showinfo("Bilgi","Önce Fatura / Belge bölümünden bir taslak oluşturun.")
             q=self.prompt("Fatura Taslağı Seç",[("fatura","Taslak","combo",[f"{i} - {no} ({tarih})" for i,no,tarih in invoices])])
             if not q:return
@@ -7873,9 +7888,14 @@ class HoytasApp(tk.Tk):
         # Paragraph yaparak satır kaydır ve tabloyu kullanılabilir sayfa genişliğine sığdır.
         from reportlab.platypus import Paragraph as RLParagraph
         wrapped_rows=[]
-        invoice_header = ParagraphStyle("InvoiceTableHeader", parent=normal, textColor=colors.white)
+        from hybrid_report_style import numeric_heading
+        bold_name = "HoytasTurkish-Bold" if font_name == "HoytasTurkish" and "HoytasTurkish-Bold" in pdfmetrics.getRegisteredFontNames() else font_name
+        invoice_header = ParagraphStyle("InvoiceTableHeader", parent=normal, fontName=bold_name, textColor=colors.white)
+        compact_report = report_type.startswith("Güncel Borç Dökümü - ")
+        total_style = ParagraphStyle("ReportTotal", parent=normal, fontName=bold_name, textColor=colors.HexColor("#174D30"))
         for row_index, row in enumerate(rows):
-            row_style = invoice_header if row_index == 0 else normal
+            is_total = row_index > 0 and not compact_report and any(re.match(r"^(GENEL TOPLAM|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)", str(cell), re.I) for cell in row if isinstance(cell,str))
+            row_style = invoice_header if row_index == 0 else total_style if is_total else normal
             wrapped=[]
             for column, cell in enumerate(row):
                 if isinstance(cell, RLParagraph):
@@ -7902,7 +7922,9 @@ class HoytasApp(tk.Tk):
                     if ((report_type == "Cari Hesap Ekstresi" and column >= 2)
                             or (report_type == "Cari Hareket Dökümü" and column >= 5)
                             or (report_type == "Açık Borç Listesi" and 1 <= column <= 3)):
-                        style = ParagraphStyle("StatementAmount", parent=row_style, alignment=TA_RIGHT)
+                        style = ParagraphStyle("StatementAmount", parent=style, alignment=TA_RIGHT)
+                    elif not compact_report and column < len(rows[0]) and numeric_heading(rows[0][column]):
+                        style = ParagraphStyle("ReportAmount", parent=style, alignment=TA_RIGHT)
                     wrapped.append(RLParagraph(safe, style))
                 else:
                     wrapped.append(cell)
@@ -7984,10 +8006,16 @@ class HoytasApp(tk.Tk):
                                                ("TOPPADDING",(0,idx),(-1,idx),5),
                                                ("BOTTOMPADDING",(0,idx),(-1,idx),5),
                                                ("LINEABOVE",(0,idx),(-1,idx),0.8,colors.HexColor("#80968A"))]))
+        if not compact_debt_pdf:
+            for idx,row in enumerate(rows[1:],1):
+                if any(re.match(r"^(GENEL TOPLAM|TOPLAM(?:\s|$)|LİSTELENEN İŞLEM TOPLAMI)",str(cell),re.I) for cell in row if isinstance(cell,str)):
+                    table.setStyle(TableStyle([("BACKGROUND",(0,idx),(-1,idx),colors.HexColor("#DDECE0")),
+                        ("LINEABOVE",(0,idx),(-1,idx),0.8,colors.HexColor("#174D30"))]))
         story.append(table)
         if invoice_totals:
-            totals_table = Table([[invoice_paragraph(label), invoice_paragraph(invoice_money(amount))]
-                                  for label, amount in invoice_totals],
+            total_amount_style = ParagraphStyle("InvoiceTotalAmount",parent=normal,alignment=TA_RIGHT,fontName=bold_name)
+            totals_table = Table([[invoice_paragraph(label,total_style if idx==len(invoice_totals)-1 else normal), invoice_paragraph(invoice_money(amount),total_amount_style)]
+                                  for idx,(label, amount) in enumerate(invoice_totals)],
                                  colWidths=[178, 93], hAlign="RIGHT")
             totals_table.setStyle(TableStyle([
                 ("LINEABOVE", (0, 0), (-1, -1), 0.4, colors.HexColor("#D0DAD4")),
@@ -8063,6 +8091,7 @@ class HoytasApp(tk.Tk):
                 ("Cari Hesaplar", "cari"), ("Gelir Gider", "hareket"), ("Çekler", "cek"),
                 ("Stok Depo", "stok"), ("Personel", "personel"), ("Beton Satışları", "beton_satis"),
                 ("Şantiyeler", "santiye"), ("Fatura Taslakları", "fatura"), ("Gelen Alış Faturaları", "gelen_fatura"), ("Gelen Fatura Ödemeleri", "gelen_fatura_odeme"), ("Nakit Kasa", "nakit_kasa"), ("Stok Hareketleri", "stok_hareket"), ("Maaş Ödemeleri", "maas_odeme"), ("Banka İşlemleri", "banka_hareket")]
+            from hybrid_report_style import document_summary, report_sheet
             wb = Workbook()
             wb.remove(wb.active)
             with connect() as c:
@@ -8090,10 +8119,10 @@ class HoytasApp(tk.Tk):
                     cur = c.execute(f"SELECT * FROM {table}{order_sql}")
                     headers = [d[0] for d in cur.description]
                     for idx, value in enumerate(headers, 1):
-                        ws.cell(row=8, column=idx, value=value)
+                        ws.cell(row=8, column=idx, value=("Belge bilgileri" if value == "belge_bilgileri" else value.replace("_"," ").capitalize()))
                     for ridx, row in enumerate(cur.fetchall(), 9):
                         for cidx, value in enumerate(row, 1):
-                            cell = ws.cell(row=ridx, column=cidx, value=value)
+                            cell = ws.cell(row=ridx, column=cidx, value=document_summary(value) if headers[cidx-1] == "belge_bilgileri" else value)
                             if cell.data_type == "f":
                                 cell.data_type = "s"
                     ws.freeze_panes = "A9"
@@ -8108,6 +8137,7 @@ class HoytasApp(tk.Tk):
                         max_len = max((len(str(cell.value or "")) for cell in col[:300]), default=10)
                         ws.column_dimensions[letter].width = min(max(max_len + 2, 12), 38)
                     fit_description_columns(ws, header_row=8)
+                    report_sheet(ws, header_row=8)
             # Cari bazında toplam beton m³: Excel raporunda ayrı, kolay bulunur özet.
             ws_m3 = wb.create_sheet("Cari Beton m3 Özeti")
             ws_m3.append(["Cari Ünvan", "Toplam Beton Satışı (m³)", "Satış Tutarı (TL)"])
@@ -8144,6 +8174,8 @@ class HoytasApp(tk.Tk):
                 ws_type.column_dimensions[letter].width = min(max(max(len(str(cell.value or "")) for cell in col) + 2, 16), 42)
             ws_type.freeze_panes = "A2"
             ws_type.auto_filter.ref = ws_type.dimensions
+            report_sheet(ws_m3)
+            report_sheet(ws_type)
             wb.save(path)
             # Kaydedilen xlsx dosyasini yeniden acarak dosya butunlugunu dogrula.
             from openpyxl import load_workbook
