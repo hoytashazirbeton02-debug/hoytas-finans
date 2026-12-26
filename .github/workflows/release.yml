@@ -7,6 +7,7 @@ on:
       - 'hoytas.py'
       - 'test_advance_offset.py'
       - 'test_v123_ui.py'
+      - 'test_v129_concrete.py'
       - 'test_v157_supplier.py'
       - 'test_v158_debt_report.py'
       - 'test_v159_payment.py'
