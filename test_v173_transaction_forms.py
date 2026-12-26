@@ -56,8 +56,10 @@ def verify():
 def desktop(cid):
     import tkinter as tk
     from hybrid_transaction_forms import show_transaction_form
+    from test_v174_window_layout import assert_visible, verify_work_area
     root = tk.Tk()
     root.geometry("1000x700")
+    root.tk.call("tk", "scaling", 2.0)
     choice = f"{cid} - Test Yapı"
     fields = [(key,key,kind,options) for key,kind,options in (
         ("cari","combo_search",[h.NO_CUSTOMER_SELECTION,choice]),("tarih","entry",None),
@@ -70,6 +72,15 @@ def desktop(cid):
         win = next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
         form = win._transaction_form
         try:
+            verify_work_area(win)
+            win.state("normal")
+            win.geometry("800x500+20+20")
+            win.update()
+            assert_visible(form.save_button,win)
+            assert_visible(form.cancel_button,win)
+            form.canvas.yview_moveto(1)
+            assert_visible(form.save_button,win)
+            assert_visible(form.cancel_button,win)
             form.variables["cari"].set(choice)
             form.refresh_customer()
             form.variables["m3"].set("108")
@@ -100,6 +111,15 @@ def desktop(cid):
             win = next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
             form = win._transaction_form
             try:
+                verify_work_area(win)
+                win.state("normal")
+                win.geometry("800x500+20+20")
+                win.update()
+                assert_visible(form.save_button,win)
+                assert_visible(form.cancel_button,win)
+                form.canvas.yview_moveto(1)
+                assert_visible(form.save_button,win)
+                assert_visible(form.cancel_button,win)
                 form.variables["tutar"].set("100000")
                 assert "108.500,00" in form.values["after"].cget("text")
                 form.full_button.invoke()
