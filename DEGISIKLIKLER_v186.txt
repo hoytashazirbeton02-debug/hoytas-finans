@@ -1,0 +1,6 @@
+HOYTAŞ v186
+- Cari kart ekranı ortalanmış, büyük ve okunaklı alanlar, gerçek amblem ve sabit form altı eylemler ile yenilendi.
+- Merkezi giriş ekranı kurumsal iki bölümlü tasarıma kavuştu; hesap işlemleri tek menüde toplandı.
+- Şifre varsayılan olarak gizli; göster/gizle düğmesi eklendi. Mevcut kimlik doğrulama ve çevrimdışı giriş değişmedi.
+- İlk yönetici seçeneği yalnızca uygun ana profilde başarılı yerel giriş izleri yoksa menüde görünür.
+- Veri yapısı ve mevcut cari kayıtları değiştirilmedi.
