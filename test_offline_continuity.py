@@ -136,7 +136,11 @@ def verify_desktop(account, endpoint):
         def enter_credentials():
             window = next(child for child in parent.winfo_children()
                           if isinstance(child, h.tk.Toplevel))
-            controls = window.winfo_children()[0].winfo_children()
+            def walk(widget):
+                for child in widget.winfo_children():
+                    yield child
+                    yield from walk(child)
+            controls = list(walk(window))
             username = next(widget for widget in controls if isinstance(widget, ttk.Combobox))
             password = next(widget for widget in controls if isinstance(widget, ttk.Entry)
                             and not isinstance(widget, ttk.Combobox))
