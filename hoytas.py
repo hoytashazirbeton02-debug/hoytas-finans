@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 185
+APP_VERSION = 186
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -61,7 +61,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py", "hybrid_invoice_form.py", "hybrid_report_style.py", "hybrid_cari_form.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py", "hybrid_invoice_form.py", "hybrid_report_style.py", "hybrid_cari_form.py", "login_memory.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
