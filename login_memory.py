@@ -69,8 +69,9 @@ class LoginMemory:
 
 
 class LoginFields:
-    def __init__(self, frame, row, mode):
+    def __init__(self, frame, row, mode, *, secure_entry=False):
         self.frame = frame
+        self.secure_entry = secure_entry
         self.memory = LoginMemory(mode)
         self.remember = tk.BooleanVar(frame, value=bool(self.memory.saved_secret))
         self.secret = tk.StringVar(frame, value=self.memory.saved_secret)
@@ -93,7 +94,7 @@ class LoginFields:
     def _focus_password(self, _):
         if self.saved_in_field:
             self.password.selection_range(0, "end")
-        else:
+        elif not self.secure_entry:
             self.password.configure(show="")
 
     def _change_name(self, *_):
@@ -106,7 +107,7 @@ class LoginFields:
     def _change_secret(self, *_):
         if self.saved_in_field and not self.secret.get():
             self.saved_in_field = False
-        if not self.saved_in_field and self.password.focus_get() == self.password:
+        if not self.secure_entry and not self.saved_in_field and self.password.focus_get() == self.password:
             self.password.configure(show="")
 
     def save(self, name, password, remember):
