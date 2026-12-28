@@ -3,7 +3,7 @@ import re
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-BG, WHITE, DARK, GREEN, INK, BORDER = "#F2F5F2", "#FFFFFF", "#173E2A", "#286C40", "#203127", "#DCE4DD"
+BG, WHITE, DARK, GREEN, INK, BORDER = "#ECEFEB", "#FFFFFF", "#16482E", "#24643D", "#203127", "#D4DDD5"
 GROUPS = {"Beton Müşterisi": "Müşteri", "Tedarikçi": "Tedarikçi", "Diğer": "Diğer"}
 TYPES = ("Şahıs", "Firma")
 DETAILS = {"vergi_dairesi": "Vergi Dairesi", "yetkili": "Yetkili Kişi", "il": "İl", "ilce": "İlçe", "adres": "Adres"}
@@ -73,22 +73,33 @@ def show_cari_form(app, title, initial, api):
     variables["classification"] = tk.StringVar(master=win, value=classification or "Şahıs")
     variables["group"] = tk.StringVar(master=win, value=group)
     widgets = {}
-    head = tk.Frame(win, bg=DARK, padx=22, pady=9)
+    head = tk.Frame(win, bg=DARK, padx=22, pady=8)
     head.pack(fill="x")
     logo = tk.Label(head, bg=DARK)
-    logo.pack(side="left", padx=(0,8))
+    logo.pack(side="left", padx=(0,10))
     try:
-        api.set_brand_logo(logo, max_size=34)
+        api.set_brand_logo(logo, max_size=38)
     except (OSError, tk.TclError, ImportError):
         pass
-    tk.Label(head, text="HOYTAŞ Finans", bg=DARK, fg=WHITE, font=("Segoe UI", 15, "bold")).pack(side="left")
-    tk.Label(head, text="Cari Hesaplar", bg=DARK, fg=WHITE, font=("Segoe UI", 11)).pack(side="right")
-    actions = tk.Frame(win, bg=WHITE, padx=20, pady=10, highlightbackground=BORDER, highlightthickness=1)
+    tk.Label(head, text="HOYTAŞ Finans", bg=DARK, fg=WHITE, font=("Segoe UI", 16, "bold")).pack(side="left")
+    tk.Label(head, text="Cari Hesaplar  /  Cari Kart", bg=DARK, fg=WHITE,
+             font=("Segoe UI", 11)).pack(side="right")
+    stage = tk.Frame(win, bg=BG)
+    stage.pack(fill="both", expand=True)
+    panel = tk.Frame(stage, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
+    titlebar = tk.Frame(panel,bg=WHITE,padx=20,pady=10)
+    titlebar.pack(fill="x")
+    tk.Label(titlebar,text="Cari Kartı Düzenle" if initial else "Yeni Cari Kart", bg=WHITE, fg=DARK,
+             font=("Segoe UI",22,"bold")).pack(anchor="w")
+    tk.Frame(titlebar,bg="#D7AF32",height=3,width=44).pack(anchor="w",pady=(5,0))
+    actions = tk.Frame(panel, bg=WHITE, padx=20, pady=8, highlightbackground=BORDER, highlightthickness=1)
     actions.pack(side="bottom", fill="x")
     win._form_actions = actions
     status = tk.Label(actions, bg=WHITE, fg="#A33B21", font=("Segoe UI", 10))
     status.pack(side="left", fill="x", expand=True, anchor="w")
     def cancel():
+        if pending is not None:
+            win.after_cancel(pending)
         win.destroy()
     def save():
         values = {key: var.get() for key, var in variables.items()}
@@ -100,88 +111,125 @@ def show_cari_form(app, title, initial, api):
             status.configure(text=str(error))
             widgets["unvan"].focus_set()
             return
-        win.destroy()
+        cancel()
     save_button = tk.Button(actions, text="Cariyi Kaydet", command=save, bg=GREEN, fg=WHITE, activebackground=DARK,
-                            activeforeground=WHITE, relief="flat", padx=21, pady=9, font=("Segoe UI", 11, "bold"))
+                            activeforeground=WHITE, relief="flat", padx=21, pady=8, font=("Segoe UI", 12, "bold"))
     save_button.pack(side="right")
     tk.Button(actions, text="İptal", command=cancel, bg=WHITE, fg=GREEN, relief="solid", bd=1,
-              padx=20, pady=9, font=("Segoe UI", 11)).pack(side="right", padx=(0,10))
+              padx=20, pady=8, font=("Segoe UI", 12)).pack(side="right", padx=(0,10))
     win.protocol("WM_DELETE_WINDOW", cancel)
     win.bind("<Escape>", lambda e: cancel())
     win.bind("<Control-Return>", lambda e: save())
-    viewport = tk.Frame(win, bg=BG)
+    viewport = tk.Frame(panel, bg=WHITE)
     viewport.pack(fill="both", expand=True)
-    canvas = tk.Canvas(viewport, bg=BG, highlightthickness=0)
+    canvas = tk.Canvas(viewport, bg=WHITE, highlightthickness=0)
     scroll = ttk.Scrollbar(viewport, command=canvas.yview)
     scroll.pack(side="right", fill="y")
     canvas.pack(side="left", fill="both", expand=True)
     canvas.configure(yscrollcommand=scroll.set)
-    body = tk.Frame(canvas, bg=BG, padx=22, pady=14)
+    body = tk.Frame(canvas, bg=WHITE, padx=20, pady=4)
     item = canvas.create_window((0,0), window=body, anchor="nw")
-    body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(item, width=e.width))
+    scale = max(1.0, float(win.tk.call("tk","scaling"))/(96/72))
+    # Size the complete centered panel to its natural content, with a cap.
+    # A smaller screen scrolls the content without moving the action buttons.
+    pending = None
+    def layout_panel():
+        nonlocal pending
+        pending = None
+        if not win.winfo_exists():
+            return
+        width = max(1,min(stage.winfo_width()-32,round(1220*scale)))
+        content_height = titlebar.winfo_reqheight()+body.winfo_reqheight()+actions.winfo_reqheight()+4
+        height = max(1,min(stage.winfo_height()-20,content_height))
+        panel.place(relx=.5,y=10,anchor="n",width=width,height=height)
+        canvas.configure(scrollregion=canvas.bbox("all"))
+    def request_layout(_=None):
+        nonlocal pending
+        if pending is None:
+            pending=win.after_idle(layout_panel)
+    stage.bind("<Configure>",request_layout)
+    body.bind("<Configure>",request_layout)
+    canvas.bind("<Configure>",lambda e: canvas.itemconfigure(item,width=max(1,e.width)))
     win.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-int(e.delta/120), "units"))
     win.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
     win.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
-    tk.Label(body, text="Cari Kartı Düzenle" if initial else "Yeni Cari Kart", bg=BG, fg=DARK,
-             font=("Segoe UI", 22, "bold")).pack(anchor="w")
-    columns = tk.Frame(body, bg=BG)
-    columns.pack(fill="x", pady=(12,10))
+    columns = tk.Frame(body, bg=WHITE)
+    columns.pack(fill="x")
     columns.columnconfigure(0, weight=1, uniform="cari")
     columns.columnconfigure(1, weight=1, uniform="cari")
-    def card(title, column):
-        outer = tk.Frame(columns, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
-        outer.grid(row=0, column=column, sticky="nsew", padx=(0,6) if column==0 else (6,0))
-        tk.Label(outer, text=title, bg=GREEN, fg=WHITE, font=("Segoe UI", 12, "bold"),
-                 anchor="w", padx=14, pady=8).pack(fill="x")
-        inner = tk.Frame(outer, bg=WHITE, padx=14, pady=10)
-        inner.pack(fill="both", expand=True)
-        inner.columnconfigure(1, weight=1)
-        return outer, inner
-    left_outer, left = card("Cari Bilgileri", 0)
-    right_outer, right = card("İletişim ve Adres", 1)
-    def label(parent, text, row):
-        tk.Label(parent, text=text, bg=WHITE, fg=INK, font=("Segoe UI", 10), anchor="w").grid(row=row,column=0,sticky="nw",padx=(0,12),pady=7)
-    def field(parent, key, title, row, multiline=False):
-        label(parent, title, row)
+    def section(title,column):
+        outer = tk.Frame(columns,bg=WHITE,padx=4)
+        outer.grid(row=0,column=column,sticky="nsew",padx=(0,14) if column==0 else (14,0))
+        tk.Label(outer,text=title,bg=WHITE,fg=DARK,font=("Segoe UI",14,"bold")).pack(anchor="w")
+        tk.Frame(outer,bg=BORDER,height=1).pack(fill="x",pady=(5,8))
+        inner=tk.Frame(outer,bg=WHITE)
+        inner.pack(fill="x")
+        inner.columnconfigure(0,weight=1,uniform="fields")
+        inner.columnconfigure(1,weight=1,uniform="fields")
+        return outer,inner
+    left_outer,left=section("Cari Bilgileri",0)
+    right_outer,right=section("İletişim ve Adres",1)
+    style=ttk.Style(win)
+    style.configure("HoytasCari.TEntry",padding=5)
+    style.configure("HoytasCari.TCombobox",padding=5)
+    def label(parent,text,row,col=0,span=2):
+        tk.Label(parent,text=text,bg=WHITE,fg=INK,font=("Segoe UI",11,"bold"),anchor="w").grid(
+            row=row,column=col,columnspan=span,sticky="ew",pady=(4,2))
+    def field(parent,key,title,row,col=0,span=2,multiline=False):
+        label(parent,title,row,col,span)
         if multiline:
-            widget=tk.Text(parent, height=3, width=1, wrap="word", font=("Segoe UI", 11),
-                           relief="solid", bd=1, padx=5, pady=4)
-            widget.insert("1.0", details.get(key,""))
+            widget=tk.Text(parent,height=3,width=1,wrap="word",font=("Segoe UI",12),
+                           relief="solid",bd=1,padx=6,pady=4)
+            widget.insert("1.0",details.get(key,""))
         else:
-            widget=ttk.Entry(parent, textvariable=variables[key], width=10, font=("Segoe UI", 11))
-        widget.grid(row=row,column=1,sticky="ew",ipady=4,pady=5)
+            widget=ttk.Entry(parent,textvariable=variables[key],width=10,font=("Segoe UI",12),
+                             style="HoytasCari.TEntry")
+        widget.grid(row=row+1,column=col,columnspan=span,sticky="ew",ipady=2,
+                    pady=(0,4),padx=(0,6) if span==1 and col==0 else (6,0) if span==1 else 0)
         widgets[key]=widget
         return widget
-    label(left, "Cari Türü", 0)
-    choice = tk.Frame(left, bg=WHITE)
-    choice.grid(row=0,column=1,sticky="ew",pady=5)
+    choice=tk.Frame(left,bg=WHITE)
+    choice.grid(row=0,column=0,columnspan=2,sticky="ew",pady=(2,5))
+    type_buttons={}
     for name in TYPES:
-        tk.Radiobutton(choice,text=name,variable=variables["classification"],value=name,indicatoron=False,
-                       selectcolor="#D7EBDD",bg=WHITE,fg=DARK,font=("Segoe UI",11,"bold"),relief="solid",bd=1,pady=5).pack(side="left",fill="x",expand=True)
-    label(left, "Cari Grubu", 1)
+        button=tk.Radiobutton(choice,text=name,variable=variables["classification"],value=name,indicatoron=False,
+                     selectcolor=GREEN,bg=WHITE,fg=DARK,font=("Segoe UI",12,"bold"),relief="solid",bd=1,pady=6,
+                     activebackground="#D7EBDD",activeforeground=DARK)
+        button.pack(side="left",fill="x",expand=True,padx=(0,6) if name=="Şahıs" else 0)
+        type_buttons[name]=button
+    def style_type(*_):
+        for name,button in type_buttons.items():
+            chosen=variables["classification"].get()==name
+            button.configure(bg=GREEN if chosen else WHITE,fg=WHITE if chosen else DARK)
+    variables["classification"].trace_add("write",style_type)
+    style_type()
+    label(left,"Cari Grubu",1)
     ttk.Combobox(left,textvariable=variables["group"],values=tuple(GROUPS),state="readonly",
-                 width=10,font=("Segoe UI",11)).grid(row=1,column=1,sticky="ew",ipady=4,pady=5)
-    field(left,"unvan","Ad Soyad / Ünvan *",2)
-    field(left,"vergi_dairesi","Vergi Dairesi",3)
-    field(left,"vergi_no","T.C. / Vergi No",4)
+                 width=10,font=("Segoe UI",12),style="HoytasCari.TCombobox").grid(
+                     row=2,column=0,columnspan=2,sticky="ew",ipady=2,pady=(0,4))
+    field(left,"unvan","Ad Soyad / Firma Ünvanı *",3)
+    field(left,"vergi_dairesi","Vergi Dairesi",5)
+    field(left,"vergi_no","T.C. / Vergi No",7)
     field(right,"telefon","Telefon",0)
-    field(right,"yetkili","Yetkili Kişi",1)
-    field(right,"il","İl",2)
-    field(right,"ilce","İlçe",3)
-    field(right,"adres","Adres",4,True)
-    notebox = tk.Frame(body,bg=WHITE,padx=14,pady=10,highlightbackground=BORDER,highlightthickness=1)
-    notebox.pack(fill="x")
-    tk.Label(notebox,text="Açıklama / Not",bg=WHITE,fg=INK,font=("Segoe UI",11,"bold")).pack(anchor="w")
-    widgets["notlar"] = tk.Text(notebox,height=3,width=1,wrap="word",font=("Segoe UI",11),relief="solid",bd=1,padx=6,pady=4)
-    widgets["notlar"].pack(fill="x",pady=(6,0))
+    field(right,"yetkili","Yetkili Kişi",2)
+    field(right,"il","İl",4,col=0,span=1)
+    field(right,"ilce","İlçe",4,col=1,span=1)
+    field(right,"adres","Adres",6,multiline=True)
+    tk.Frame(body,bg=BORDER,height=1).pack(fill="x",pady=(7,6))
+    tk.Label(body,text="Açıklama / Not",bg=WHITE,fg=INK,font=("Segoe UI",11,"bold")).pack(anchor="w")
+    widgets["notlar"]=tk.Text(body,height=2,width=1,wrap="word",font=("Segoe UI",12),
+                              relief="solid",bd=1,padx=6,pady=4)
+    widgets["notlar"].pack(fill="x",pady=(4,6))
     widgets["notlar"].insert("1.0",note)
     def responsive(event):
-        narrow = event.width < 780
-        right_outer.grid_configure(row=1 if narrow else 0,column=0 if narrow else 1,padx=(0,0) if narrow else (6,0),pady=(8,0) if narrow else 0)
-        left_outer.grid_configure(padx=0 if narrow else (0,6),columnspan=2 if narrow else 1)
-        right_outer.grid_configure(columnspan=2 if narrow else 1)
-    columns.bind("<Configure>", responsive)
+        narrow = event.width < round(700*scale)
+        left_outer.grid_configure(padx=0 if narrow else (0,14),columnspan=2 if narrow else 1)
+        right_outer.grid_configure(row=1 if narrow else 0,column=0 if narrow else 1,
+                    padx=0 if narrow else (14,0),pady=(8,0) if narrow else 0,
+                    columnspan=2 if narrow else 1)
+        request_layout()
+    columns.bind("<Configure>",responsive)
+    request_layout()
     win.after_idle(widgets["unvan"].focus_set)
     try:
         app.wait_window(win)
