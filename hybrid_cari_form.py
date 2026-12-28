@@ -86,14 +86,18 @@ def show_cari_form(app, title, initial, api):
              font=("Segoe UI", 11)).pack(side="right")
     stage = tk.Frame(win, bg=BG)
     stage.pack(fill="both", expand=True)
-    panel = tk.Frame(stage, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
+    scale = max(1.0, float(win.tk.call("tk","scaling"))/(96/72))
+    panel = tk.Frame(stage, bg=WHITE, highlightbackground=BORDER, highlightthickness=1,
+                     width=round(980*scale), height=round(590*scale))
+    panel.pack(fill="x", padx=16, pady=10, anchor="n")
+    panel.pack_propagate(False)
     titlebar = tk.Frame(panel,bg=WHITE,padx=20,pady=10)
-    titlebar.pack(fill="x")
     tk.Label(titlebar,text="Cari Kartı Düzenle" if initial else "Yeni Cari Kart", bg=WHITE, fg=DARK,
              font=("Segoe UI",22,"bold")).pack(anchor="w")
     tk.Frame(titlebar,bg="#D7AF32",height=3,width=44).pack(anchor="w",pady=(5,0))
     actions = tk.Frame(panel, bg=WHITE, padx=20, pady=8, highlightbackground=BORDER, highlightthickness=1)
     actions.pack(side="bottom", fill="x")
+    titlebar.pack(side="top", fill="x")
     win._form_actions = actions
     status = tk.Label(actions, bg=WHITE, fg="#A33B21", font=("Segoe UI", 10))
     status.pack(side="left", fill="x", expand=True, anchor="w")
@@ -129,7 +133,6 @@ def show_cari_form(app, title, initial, api):
     canvas.configure(yscrollcommand=scroll.set)
     body = tk.Frame(canvas, bg=WHITE, padx=20, pady=4)
     item = canvas.create_window((0,0), window=body, anchor="nw")
-    scale = max(1.0, float(win.tk.call("tk","scaling"))/(96/72))
     # Size the complete centered panel to its natural content, with a cap.
     # A smaller screen scrolls the content without moving the action buttons.
     pending = None
@@ -138,10 +141,16 @@ def show_cari_form(app, title, initial, api):
         pending = None
         if not win.winfo_exists():
             return
-        width = max(1,min(stage.winfo_width()-32,round(1220*scale)))
-        content_height = titlebar.winfo_reqheight()+body.winfo_reqheight()+actions.winfo_reqheight()+4
-        height = max(1,min(stage.winfo_height()-20,content_height))
-        panel.place(relx=.5,y=10,anchor="n",width=width,height=height)
+        stage_width, stage_height = stage.winfo_width(), stage.winfo_height()
+        if stage_width < 100 or stage_height < 100:
+            return  # wait for native window mapping before squeezing the panel
+        margin = max(16,(stage_width-round(1220*scale))//2)
+        content_height = titlebar.winfo_reqheight()+body.winfo_reqheight()+actions.winfo_reqheight()+8
+        height = max(1,min(stage_height-20,max(content_height, titlebar.winfo_reqheight()+actions.winfo_reqheight()+100)))
+        if int(panel.cget("height")) != height:
+            panel.configure(height=height)
+        if int(panel.pack_info()["padx"]) != margin:
+            panel.pack_configure(padx=margin)
         canvas.configure(scrollregion=canvas.bbox("all"))
     def request_layout(_=None):
         nonlocal pending
