@@ -4,7 +4,7 @@ from threading import Thread
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from hybrid_branding import set_brand_logo
+from hybrid_branding import set_brand_logo, set_app_window_icon
 from login_memory import LoginFields
 
 
@@ -35,24 +35,86 @@ def run_request(window, controls, work, success, *, finished=None):
 
 def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
     window = tk.Toplevel(parent)
-    window.title("HOYTAŞ Hazır Beton - Merkezi Giriş")
+    window.title("HOYTAŞ Finans | Merkezi Giriş")
     if parent.winfo_viewable():
         window.transient(parent)
     window.grab_set()
     window.resizable(False, False)
-    frame = ttk.Frame(window, padding=24)
-    frame.pack()
-    brand = ttk.Label(frame, text="HOYTAŞ Hazır Beton", font=("Segoe UI", 20, "bold"))
-    set_brand_logo(brand)
-    brand.grid(row=0, column=0, columnspan=2, pady=(0, 15))
-    ttk.Label(frame, text="Kullanıcı adı").grid(row=1, column=0, sticky="w", pady=5)
-    ttk.Label(frame, text="Şifre").grid(row=2, column=0, sticky="w", pady=5)
-    fields = LoginFields(frame, 1, "merkezi")
+    set_app_window_icon(window)
+    green, white, ink, gold = "#16482E", "#FFFFFF", "#203127", "#D7AF32"
+    style = ttk.Style(window)
+    style.configure("HoytasLogin.TFrame", background=white)
+    style.configure("HoytasLogin.TLabel", background=white, foreground=ink, font=("Segoe UI", 11))
+    style.configure("HoytasLogin.TCheckbutton", background=white, font=("Segoe UI", 10))
+    style.configure("HoytasLogin.TEntry", padding=7, font=("Segoe UI", 12))
+    style.configure("HoytasLogin.TCombobox", padding=6)
+    style.configure("HoytasLogin.TButton", padding=(12, 8), font=("Segoe UI", 11))
+    style.configure("HoytasLogin.TMenubutton", padding=(10, 8), font=("Segoe UI", 10))
+    # A custom ttk layout keeps keyboard/disabled semantics while ensuring the
+    # green primary button is visible even on the Windows native theme.
+    primary_border = "HoytasPrimary.border"
+    if primary_border not in style.element_names():
+        try:
+            style.element_create(primary_border, "from", "clam", "Button.border")
+        except tk.TclError:
+            primary_border = "Button.border"
+    primary_ink = white if primary_border == "HoytasPrimary.border" else green
+    style.layout("HoytasPrimary.TButton", [
+        (primary_border, {"sticky": "nswe", "children": [
+            ("Button.padding", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "nswe"})]})]})])
+    style.configure("HoytasPrimary.TButton", padding=(12, 10), font=("Segoe UI", 12, "bold"),
+                    foreground=primary_ink, background=green)
+    style.map("HoytasPrimary.TButton", foreground=[("disabled", "#9CAEA2"), ("!disabled", primary_ink)],
+              background=[("active", "#235F3B"), ("!disabled", green)])
+    # tk-based brand panel uses the original bundled company emblem.
+    shell = tk.Frame(window, bg=white)
+    shell.pack(fill="both", expand=True)
+    side = tk.Frame(shell, bg=green, padx=22, pady=26)
+    side.grid(row=0, column=0, sticky="nsew")
+    side.columnconfigure(0, weight=1)
+    side.rowconfigure(0, weight=1)
+    side.rowconfigure(2, weight=1)
+    brandbox = tk.Frame(side, bg=white, padx=24, pady=24)
+    brandbox.grid(row=1, column=0, sticky="ew")
+    brand = tk.Label(brandbox, text="HOYTAŞ", bg=white, fg=green,
+                     font=("Segoe UI", 19, "bold"))
+    brand.pack()
+    set_brand_logo(brand, max_size=175, compound="top")
+    tk.Label(brandbox, text="Hazır Beton Finans Yönetimi", bg=white, fg=green,
+             font=("Segoe UI", 11, "bold"), wraplength=205, justify="center").pack(pady=(8,0))
+    tk.Frame(side, bg=gold, height=4).grid(row=3, column=0, sticky="ew", pady=(12,0))
+    frame = ttk.Frame(shell, style="HoytasLogin.TFrame", padding=(28, 24))
+    frame.grid(row=0, column=1, sticky="nsew")
+    frame.columnconfigure(0, weight=1)
+    frame.columnconfigure(1, weight=0)
+    shell.columnconfigure(1, weight=1)
+    tk.Label(frame, text="Hoş Geldiniz", bg=white, fg=green, font=("Segoe UI", 24, "bold")).grid(
+        row=0, column=0, columnspan=2, sticky="w")
+    tk.Label(frame, text="Hesabınıza giriş yapın", bg=white, fg="#576C60",
+             font=("Segoe UI", 11)).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0,16))
+    ttk.Label(frame, text="Kullanıcı adı", style="HoytasLogin.TLabel").grid(
+        row=2, column=0, columnspan=2, sticky="w")
+    ttk.Label(frame, text="Şifre", style="HoytasLogin.TLabel").grid(
+        row=4, column=0, columnspan=2, sticky="w", pady=(8,0))
+    fields = LoginFields(frame, 12, "merkezi", secure_entry=True)
     username, password = fields.username, fields.password
+    username.configure(style="HoytasLogin.TCombobox", font=("Segoe UI", 12), width=28)
+    username.grid(row=3,column=0,columnspan=2,sticky="ew",padx=0,pady=(4,0),ipady=2)
+    password.configure(style="HoytasLogin.TEntry", font=("Segoe UI", 12), width=20)
+    password.grid(row=5,column=0,sticky="ew",padx=0,pady=(4,0),ipady=2)
+    fields.checkbox.configure(style="HoytasLogin.TCheckbutton")
+    fields.checkbox.grid(row=6,column=0,sticky="w",padx=0,pady=(12,4))
+    def toggle_password():
+        password.configure(show="" if password.cget("show") else "*")
+    reveal_button = ttk.Button(frame, text="Göster / Gizle", command=toggle_password,
+                               style="HoytasLogin.TButton")
+    reveal_button.grid(row=5,column=1,sticky="ns",padx=(6,0),pady=(4,0))
     account = None
     status = tk.StringVar(window, "")
-    ttk.Label(frame, textvariable=status, wraplength=320).grid(
-        row=9, column=0, columnspan=2, pady=(10, 0), sticky="w")
+    ttk.Label(frame, textvariable=status, wraplength=340, style="HoytasLogin.TLabel").grid(
+        row=11, column=0, columnspan=2, pady=(8,0), sticky="w")
+    frame.rowconfigure(11, minsize=28)
     Thread(target=client.warm_up, name="HOYTAS-LoginWake", daemon=True).start()
 
     def credentials():
@@ -130,7 +192,7 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
                                                       parent=window))
 
     def setup():
-        code = simpledialog.askstring("İlk yönetici", "Render yönetici kurulum kodu",
+        code = simpledialog.askstring("İlk yönetici", "Yönetici kurulum kodu",
                                       show="*", parent=window)
         if code:
             name, secret = credentials()
@@ -214,29 +276,43 @@ def sign_in(parent, client, *, setup_admin=False, prepare=None, offline=None):
         run_request(window, controls, configure,
             lambda _: messagebox.showinfo("HOYTAŞ", "Güvenlik sorunuz kaydedildi.", parent=window))
 
-    login_button = ttk.Button(frame, text="Giriş Yap", command=login)
-    request_button = ttk.Button(frame, text="Yeni Üye Ol", command=request)
-    controls = [login_button, request_button]
-    login_button.grid(row=4, column=0, pady=(14, 0))
-    request_button.grid(row=4, column=1, pady=(14, 0))
-    change_button = ttk.Button(frame, text="Şifre Değiştir", command=change_before_login)
-    forgot_button = ttk.Button(frame, text="Şifremi Unuttum", command=forgot_password)
-    change_button.grid(row=5, column=0, pady=(8, 0))
-    forgot_button.grid(row=5, column=1, pady=(8, 0))
-    controls.extend([change_button, forgot_button])
-    recovery_button = ttk.Button(frame, text="Güvenlik Sorumu Belirle", command=configure_recovery)
-    recovery_button.grid(row=6, column=0, columnspan=2, pady=(8, 0))
-    controls.append(recovery_button)
-    if setup_admin:
-        setup_button = ttk.Button(frame, text="İlk Yönetici Hesabını Oluştur", command=setup)
-        setup_button.grid(row=7, column=0, columnspan=2, pady=(8, 0))
-        controls.append(setup_button)
-    if offline is not None and offline.path.is_file():
-        offline_button = ttk.Button(frame, text="Çevrimdışı Giriş", command=login_offline)
-        offline_button.grid(row=8, column=0, columnspan=2, pady=(8, 0))
+    # Use native ttk widgets so existing async requests can disable every action.
+    login_button = ttk.Button(frame, text="Giriş Yap", command=login, style="HoytasPrimary.TButton")
+    login_button.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(9,0))
+    forgot_button = ttk.Button(frame, text="Şifremi Unuttum", command=forgot_password,
+                              style="HoytasLogin.TButton")
+    forgot_button.grid(row=6,column=1,sticky="e",pady=(8,0))
+    controls = [login_button, forgot_button, reveal_button]
+    has_offline = offline is not None and offline.path.is_file()
+    if has_offline:
+        offline_button = ttk.Button(frame, text="Çevrimdışı Giriş", command=login_offline,
+                                    style="HoytasLogin.TButton")
+        offline_button.grid(row=8,column=0,columnspan=2,sticky="ew",pady=(8,0))
         controls.append(offline_button)
+    ttk.Separator(frame).grid(row=9,column=0,columnspan=2,sticky="ew",pady=(14,8))
+    request_button = ttk.Button(frame, text="Yeni Üye Ol", command=request, style="HoytasLogin.TButton")
+    request_button.grid(row=10,column=0,sticky="w")
+    account_menu = tk.Menu(frame, tearoff=False)
+    account_menu.add_command(label="Şifre Değiştir", command=change_before_login)
+    account_menu.add_command(label="Güvenlik Sorumu Belirle", command=configure_recovery)
+    # The caller restricts setup to the primary replica. Suppress this entry
+    # after a proven local sign-in; the server still enforces bootstrap eligibility.
+    if setup_admin and not has_offline and not fields.memory.names:
+        account_menu.add_separator()
+        account_menu.add_command(label="İlk Yönetici Hesabını Oluştur", command=setup)
+    account_button = ttk.Menubutton(frame, text="Hesap İşlemleri", menu=account_menu,
+                                   style="HoytasLogin.TMenubutton")
+    account_button.grid(row=10,column=1,sticky="e")
+    controls.extend([request_button, account_button])
+    window._login_fields = fields
+    window._login_account_menu = account_menu
     password.bind("<Return>", lambda _: login())
     username.focus_set()
+    window.update_idletasks()
+    width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+    x = max(0, (window.winfo_screenwidth() - width)//2)
+    y = max(0, (window.winfo_screenheight() - height)//2)
+    window.geometry(f"{width}x{height}+{x}+{y}")
     parent.wait_window(window)
     return account
 
