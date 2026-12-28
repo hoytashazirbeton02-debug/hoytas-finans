@@ -1,0 +1,5 @@
+HOYTAŞ v185
+- Yeni Cari Kart ve Cari Düzenle ekranları iki sütunlu, kurumsal renkli ve sabit sağ alt düğmeli olarak yenilendi.
+- Şahıs/Firma seçimi mevcut borç raporu sınıflandırmasıyla bağlantılıdır.
+- İletişim, adres ve vergi dairesi isteğe bağlıdır; mevcut notlar alanına kaydedilir.
+- Mevcut veri yapısı (şema 63), cari kayıtları, hareketler ve eşitleme yöntemi korunur.
