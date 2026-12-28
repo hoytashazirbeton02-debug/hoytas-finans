@@ -1,10 +1,12 @@
 name: HOYTAS Release
 on:
   push:
-    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178, release-v179, release-v180, release-v181, release-v182, release-v183, feature/v184-export-notifications]
+    branches: [feature/v163-clear-debt-report, release-v166, release-v167, release-v168, release-v169, release-v170, release-v171, release-v172, release-v173, release-v174, release-v175, release-v176, release-v177, release-v178, release-v179, release-v180, release-v181, release-v182, release-v183, feature/v184-export-notifications, release-v185]
     paths:
       - '.github/workflows/release.yml'
       - 'hoytas.py'
+      - 'hybrid_cari_form.py'
+      - 'test_v185_cari_form.py'
       - 'test_advance_offset.py'
       - 'test_v123_ui.py'
       - 'test_v129_concrete.py'
@@ -172,6 +174,9 @@ jobs:
           $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
           python test_v183_statement_exports.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python -m unittest test_v185_cari_form -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item Env:HOYTAS_PROFILE_DIR
           python -m unittest test_v177_edm -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -208,7 +213,7 @@ jobs:
           export HOYTAS_PROFILE_DIR="$(mktemp -d)"
           python -m unittest test_hybrid_desktop_capture test_hybrid_enrollment -v
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177' || github.ref == 'refs/heads/release-v178' || github.ref == 'refs/heads/release-v179' || github.ref == 'refs/heads/release-v180' || github.ref == 'refs/heads/release-v181' || github.ref == 'refs/heads/release-v182' || github.ref == 'refs/heads/release-v183' || github.ref == 'refs/heads/feature/v184-export-notifications'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/v163-clear-debt-report' || github.ref == 'refs/heads/release-v166' || github.ref == 'refs/heads/release-v167' || github.ref == 'refs/heads/release-v168' || github.ref == 'refs/heads/release-v169' || github.ref == 'refs/heads/release-v170' || github.ref == 'refs/heads/release-v171' || github.ref == 'refs/heads/release-v172' || github.ref == 'refs/heads/release-v173' || github.ref == 'refs/heads/release-v174' || github.ref == 'refs/heads/release-v175' || github.ref == 'refs/heads/release-v176' || github.ref == 'refs/heads/release-v177' || github.ref == 'refs/heads/release-v178' || github.ref == 'refs/heads/release-v179' || github.ref == 'refs/heads/release-v180' || github.ref == 'refs/heads/release-v181' || github.ref == 'refs/heads/release-v182' || github.ref == 'refs/heads/release-v183' || github.ref == 'refs/heads/feature/v184-export-notifications' || github.ref == 'refs/heads/release-v185'
     needs: [windows-tests, postgres-tests]
     runs-on: ubuntu-latest
     steps:
