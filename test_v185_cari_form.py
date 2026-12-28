@@ -77,7 +77,10 @@ class CariFormTests(unittest.TestCase):
                 popup=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
                 popup.geometry("1000x650")
                 popup.update_idletasks()
+                popup.update_idletasks()
                 save=next(w for w in walk(popup) if isinstance(w,tk.Button) and w.cget("text")=="Cariyi Kaydet")
+                self.assertTrue(save.winfo_ismapped())
+                self.assertLessEqual(save.winfo_rooty()+save.winfo_height(),popup.winfo_rooty()+popup.winfo_height())
                 save.invoke()
                 self.assertTrue(popup.winfo_exists())
                 # Locate the blank title field (first actual ttk entry).
