@@ -1,0 +1,5 @@
+v189 - Kurumsal çalışma alanı ve kayıt formu tasarımı
+Tüm ana modüllerde tutarlı başlık, arama, tablo ve işlem tarzı.
+Kayıt düzenleme pencerelerinde HOYTAŞ başlığı, ortalanan geniş kart, iki sütunlu duyarlı alanlar ve sabit Kaydet/İptal.
+Çek bordrosu banka/çek alanları, liste ve toplamları düzenlendi.
+Veri şeması, kayıt ve muhasebe kuralları değişmedi; v188 vade düzeltmesi korunuyor.

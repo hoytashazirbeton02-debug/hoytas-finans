@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 188
+APP_VERSION = 189
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -148,12 +148,15 @@ def prepare_cari_excel_print_layout(workbook, logo_path):
 
 def workspace_window(parent):
     """Open a resizable work window inside the monitor area, excluding the taskbar."""
-    from hybrid_window_layout import fit_work_area, reserve_window_rows
+    from hybrid_window_layout import fit_work_area, reserve_window_rows, style_actions, style_module_header
     window = tk.Toplevel(parent)
 
     def arrange():
         if not window.winfo_exists():
             return
+        style_actions(window)
+        if not hasattr(window, "_form_actions"):
+            style_module_header(window)
         reserve_window_rows(window)
         fit_work_area(window, parent)
 
@@ -1809,6 +1812,8 @@ class HoytasApp(tk.Tk):
                        foreground=[("selected","#FFFFFF")])
         self.style.configure("CariSummary.TFrame", background="#E9F0E5")
         self.style.configure("CariSummary.TLabel", background="#E9F0E5", foreground="#174D30")
+        from hybrid_window_layout import configure_workspace_styles
+        configure_workspace_styles(self.style)
         self._build()
         self._adapt_action_rows(self)
         # Other modules load when opened. Avoid repeating the initial dashboard refresh.
@@ -2368,6 +2373,11 @@ class HoytasApp(tk.Tk):
         self._build_gelen_faturalar()
         self._build_kasa()
         self._build_extra_tabs()
+        from hybrid_window_layout import style_module_header, style_actions
+        for page in modules:
+            style_actions(page)
+            if page is not self.dashboard:
+                style_module_header(page)
         bottom = ttk.Frame(self.workspace, padding=(18, 4, 18, 12))
         bottom.pack(side="bottom",fill="x",before=self.tabs)
         ttk.Button(bottom, text="Yenile (F5)", command=self._refresh_from_button).pack(side="left", padx=(0, 6))
@@ -3352,15 +3362,15 @@ class HoytasApp(tk.Tk):
             ttk.Label(frame, text="Gösterilecek kayıt yok.").pack(anchor="w", pady=5)
 
     def _tree(self, parent, columns, headings, widths=None, *, show_id=True, search_label="Listede Ara:", print_button=True, print_title=None):
-        searchbar = ttk.Frame(parent)
-        searchbar.pack(fill="x", pady=(6, 0))
-        ttk.Label(searchbar, text=search_label).pack(side="left")
+        searchbar = ttk.Frame(parent, style="Search.TFrame")
+        searchbar.pack(fill="x", pady=(8, 0))
+        ttk.Label(searchbar, text=search_label, style="Search.TLabel").pack(side="left")
         search_var = tk.StringVar()
-        search_entry = ttk.Entry(searchbar, textvariable=search_var, width=32)
-        search_entry.pack(side="left", padx=(6, 4))
+        search_entry = ttk.Entry(searchbar, textvariable=search_var, width=18)
+        search_entry.pack(side="left", padx=(6, 4), fill="x", expand=True)
         ttk.Button(searchbar, text="Temizle", command=lambda v=search_var: v.set("")).pack(side="left")
-        frame = ttk.Frame(parent)
-        frame.pack(fill="both", expand=True, pady=(4, 0))
+        frame = ttk.Frame(parent, style="TableCard.TFrame", padding=1)
+        frame.pack(fill="both", expand=True, pady=(5, 0))
         tree = DateTreeview(frame, columns=columns, show="headings", height=6)
         if not show_id:
             tree.configure(displaycolumns=tuple(col for col in columns if col != "id"))
@@ -6235,25 +6245,32 @@ class HoytasApp(tk.Tk):
         entries = {}
         withholding_widgets = None
         payment_fields = {}
-        from hybrid_window_layout import scrollable_form
-        btns = ttk.Frame(win, padding=(12, 8))
+        from hybrid_window_layout import scrollable_form, configure_workspace_styles, form_header, form_title
+        # App styles already exist in production; plain Tk test harnesses also use this prompt.
+        if not hasattr(self, "style"):
+            configure_workspace_styles(ttk.Style(win))
+        win.title(form_title(title))
+        form_header(win, title, set_brand_logo)
+        btns = ttk.Frame(win, padding=(20, 10), style="FormFooter.TFrame")
         btns.pack(side="bottom", fill="x")
         win._form_actions = btns
-        body = scrollable_form(win)
+        body = scrollable_form(win, max_width=1100 if len(fields) >= 6 else 760)
+        body.columnconfigure(1, weight=1)
+        field_controls = []
         if title == "Avans Mahsup Et":
             ttk.Label(body, text="Buraya maaştan düşülen tutarı girin. Personele ödediğiniz net tutarı Maaş Öde ile kaydedin.",
-                      foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
-        elif title != "Yeni Beton Satışı":
-            ttk.Label(body, text="Bilgileri kontrol edin. Cari alanında serbestçe yazabilir, önerileri ok tuşuyla açabilirsiniz.",
-                      foreground="#315B46", wraplength=590).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+                      style="FormHint.TLabel", wraplength=590).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
+        elif any(key in ("cari", "cari_id") and kind == "combo_search" for key, _, kind, _ in fields):
+            ttk.Label(body, text="Cari hesabı yazarak arayın veya listeden seçin.",
+                      style="FormHint.TLabel", wraplength=500).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
         for r, (key, label, kind, options) in enumerate(fields):
             r += 1
-            field_label = ttk.Label(body, text=label)
-            field_label.grid(row=r, column=0, sticky="w", padx=(0,12), pady=5)
+            field_label = ttk.Label(body, text=label, style="FormField.TLabel", wraplength=170)
+            field_label.grid(row=r, column=0, sticky="w", padx=(0,12), pady=7)
             if kind == "combo_search":
                 # Tek alanda arama + seçim: kullanıcı cari ünvanını yazar, eşleşmeler açılır.
-                widget = ttk.Combobox(body, values=options, state="normal", width=38)
-                widget.grid(row=r, column=1, columnspan=2, pady=5, sticky="ew")
+                widget = ttk.Combobox(body, values=options, state="normal", width=15, style="Form.TCombobox", font=("Segoe UI", 11))
+                widget.grid(row=r, column=1, columnspan=3, pady=7, sticky="ew")
                 first_option = options[0] if options else ""
                 widget.set("" if first_option == NO_CUSTOMER_SELECTION else first_option)
                 if key in initial and initial[key] is not None:
@@ -6277,9 +6294,10 @@ class HoytasApp(tk.Tk):
                 widget.configure(postcommand=lambda combo=widget, original=all_customer_options:
                                  combo.configure(values=filter_customer_options(original, combo.get())))
                 entries[key] = widget
+                field_controls.append((key, field_label, widget, True))
                 continue
             if kind in ("combo", "combo_edit", "withholding_code"):
-                widget = ttk.Combobox(body, values=options, state=("readonly" if kind == "combo" else "normal"), width=30)
+                widget = ttk.Combobox(body, values=options, state=("readonly" if kind == "combo" else "normal"), width=15, style="Form.TCombobox", font=("Segoe UI", 11))
                 widget.set(options[0] if options and kind != "combo_edit" else "")
                 if kind in ("combo_edit", "withholding_code"):
                     all_options = list(options or [])
@@ -6293,7 +6311,9 @@ class HoytasApp(tk.Tk):
                         combo.configure(values=matches if matches else original)
                     widget.bind("<KeyRelease>", suggest_values)
             elif kind == "entry" and key in ("aciklama", "notlar"):
-                widget = tk.Text(body, width=42, height=2, wrap="word", font=("Segoe UI", 10))
+                widget = tk.Text(body, width=16, height=3, wrap="word", font=("Segoe UI", 11),
+                                 relief="flat", padx=9, pady=7, highlightthickness=1,
+                                 highlightbackground="#D3DED5", highlightcolor="#24643D", foreground="#20352B")
                 def newline(event):
                     event.widget.insert("insert", "\n")
                     return "break"
@@ -6301,9 +6321,9 @@ class HoytasApp(tk.Tk):
                 widget.bind("<Tab>", lambda event: (event.widget.tk_focusNext().focus_set(), "break")[1])
                 widget.bind("<Shift-Tab>", lambda event: (event.widget.tk_focusPrev().focus_set(), "break")[1])
             elif key.lower() in ("tarih", "vade") or "GG.AA.YYYY" in label:
-                widget = DateEntry(body, width=33)
+                widget = DateEntry(body, width=15, style="Form.TEntry", font=("Segoe UI", 11))
             else:
-                widget = ttk.Entry(body, width=33, show="*" if kind == "secret" else "")
+                widget = ttk.Entry(body, width=15, show="*" if kind == "secret" else "", style="Form.TEntry", font=("Segoe UI", 11))
             if key in initial and initial[key] is not None:
                 try:
                     initial_value = display_date(initial[key]) if key.lower() in ("tarih", "vade") else str(initial[key])
@@ -6311,13 +6331,14 @@ class HoytasApp(tk.Tk):
                     elif isinstance(widget, tk.Text): widget.insert("1.0", initial_value)
                     else: widget.insert(0, initial_value)
                 except tk.TclError: pass
-            widget.grid(row=r, column=1, pady=5)
+            widget.grid(row=r, column=1, columnspan=3, pady=7, sticky="ew")
             entries[key] = widget
+            field_controls.append((key, field_label, widget, isinstance(widget, tk.Text)))
             if title == "Yeni Beton Satışı" and key in ("odeme_yontemi", "banka", "cek_no", "vade"):
                 payment_fields[key] = (field_label, widget)
             if kind == "withholding_code":
-                basis = ttk.Label(body, wraplength=430)
-                basis.grid(row=r + 1, column=1, sticky="w", pady=(0, 5))
+                basis = ttk.Label(body, wraplength=430, style="FormHint.TLabel")
+                basis.grid(row=r + 1, column=1, columnspan=3, sticky="w", pady=(0, 5))
                 withholding_widgets = (field_label, widget, basis)
         if withholding_widgets is not None:
             code_label, code_picker, basis = withholding_widgets
@@ -6362,6 +6383,35 @@ class HoytasApp(tk.Tk):
             entries["odeme_yontemi"].bind("<<ComboboxSelected>>", update_payment_fields)
             update_payment_fields()
 
+        if len(field_controls) >= 6 and not withholding_widgets and not payment_fields:
+            current_layout = [None]
+            def arrange_fields(_event=None):
+                scale = max(1.0, float(win.tk.call("tk","scaling"))/(96/72))
+                two_columns = body.winfo_width() >= round(830*scale)
+                if current_layout[0] == two_columns:
+                    return
+                current_layout[0] = two_columns
+                for index in range(4):
+                    body.columnconfigure(index, weight=int(index == 1 or (two_columns and index == 3)))
+                row, side = 1, 0
+                for key, label_widget, field_widget, wide in field_controls:
+                    if not two_columns or wide:
+                        if side:
+                            row += 1
+                            side = 0
+                        label_widget.grid_configure(row=row,column=0,columnspan=1,padx=(0,12))
+                        field_widget.grid_configure(row=row,column=1,columnspan=3,padx=0)
+                        row += 1
+                    else:
+                        label_widget.grid_configure(row=row,column=side*2,columnspan=1,padx=(14 if side else 0,10))
+                        field_widget.grid_configure(row=row,column=side*2+1,columnspan=1,padx=(0,8 if not side else 0))
+                        side += 1
+                        if side == 2:
+                            row += 1
+                            side = 0
+            body.bind("<Configure>", arrange_fields, add="+")
+            body.after_idle(arrange_fields)
+
         result = {}
         def save():
             values = {}
@@ -6382,11 +6432,11 @@ class HoytasApp(tk.Tk):
         win.bind("<Return>", lambda _e: save())
         win.bind("<Control-Return>", lambda _e: save())
         win.bind("<Escape>", lambda _e: win.destroy())
-        save_button = ttk.Button(btns, text="Kaydet", command=save)
+        save_button = ttk.Button(btns, text="Kaydet", command=save, style="Primary.TButton")
         cancel_button = ttk.Button(btns, text="İptal", command=win.destroy)
         cancel_button.pack(side="right", padx=(4, 0))
         save_button.pack(side="right", padx=4)
-        ttk.Label(btns, text=title, font=("Segoe UI", 11, "bold")).pack(side="left", padx=14)
+        ttk.Label(btns, text="Ctrl+Enter: Kaydet   ·   Esc: İptal", style="FormHint.TLabel").pack(side="left", padx=4)
         self.wait_window(win)
         if previous_grab is not None and previous_grab.winfo_exists():
             previous_grab.grab_set()

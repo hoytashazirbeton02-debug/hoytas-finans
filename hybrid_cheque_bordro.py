@@ -136,31 +136,48 @@ def show_bordro(app,h,direction,cari_context=None):
     win.transient(app)
     previous=app.grab_current()
     win.grab_set()
-    body=ttk.Frame(win,padding=20);body.pack(fill="both",expand=True)
-    ttk.Label(body,text=win.title(),font=("Segoe UI",18,"bold"),foreground="#087D80").pack(anchor="w")
-    top=ttk.Frame(body);top.pack(fill="x",pady=12)
-    ttk.Label(top,text="Cari hesap").grid(row=0,column=0,sticky="w")
-    cust=ttk.Combobox(top,values=customers,width=48,state="readonly" if cari_context else "normal");cust.grid(row=1,column=0,padx=(0,15),sticky="ew")
+    from hybrid_window_layout import configure_workspace_styles, form_header
+    if not hasattr(app, "style"):
+        configure_workspace_styles(ttk.Style(win))
+    form_header(win, win.title(), h.set_brand_logo)
+    footer=ttk.Frame(win,style="FormFooter.TFrame",padding=(20,10))
+    footer.pack(side="bottom",fill="x")
+    win._form_actions=footer
+    body=ttk.Frame(win,padding=(18,12));body.pack(fill="both",expand=True)
+    top=ttk.LabelFrame(body,text="Bordro bilgileri",padding=(12,8));top.pack(fill="x",pady=(0,8))
+    ttk.Label(top,text="Cari hesap",style="FormField.TLabel").grid(row=0,column=0,sticky="w",pady=(0,4))
+    cust=ttk.Combobox(top,values=customers,width=20,state="readonly" if cari_context else "normal",style="Form.TCombobox");cust.grid(row=1,column=0,padx=(0,15),sticky="ew")
     if cari_context and customers: cust.set(customers[0])
     cust.bind("<KeyRelease>",lambda e:cust.configure(values=h.filter_customer_options(customers,cust.get())))
-    ttk.Label(top,text="İşlem tarihi").grid(row=0,column=1,sticky="w")
-    day=ttk.Entry(top,width=16);day.insert(0,date.today().strftime("%d.%m.%Y"));day.grid(row=1,column=1,padx=(0,15))
-    ttk.Label(top,text="İşlem türü").grid(row=0,column=2,sticky="w")
-    purpose=ttk.Combobox(top,values=("Borç","Teminat") if direction=="Alınan" else ("Borç",),state="readonly",width=12);purpose.set("Borç");purpose.grid(row=1,column=2)
+    ttk.Label(top,text="İşlem tarihi",style="FormField.TLabel").grid(row=0,column=1,sticky="w")
+    day=h.DateEntry(top,width=14,style="Form.TEntry");day.insert(0,date.today().strftime("%d.%m.%Y"));day.grid(row=1,column=1,padx=(0,15))
+    ttk.Label(top,text="İşlem türü",style="FormField.TLabel").grid(row=0,column=2,sticky="w")
+    purpose=ttk.Combobox(top,values=("Borç","Teminat") if direction=="Alınan" else ("Borç",),state="readonly",width=12,style="Form.TCombobox");purpose.set("Borç");purpose.grid(row=1,column=2)
     top.columnconfigure(0,weight=1)
     cols=("bank","number","drawer","due","amount","note")
-    table=ttk.Treeview(body,columns=cols,show="headings",height=9)
-    for c,label,width in zip(cols,("Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Açıklama"),(180,120,190,110,120,220)):
-        table.heading(c,text=label);table.column(c,width=width,minwidth=70)
-    table.pack(fill="both",expand=True)
-    editor=ttk.Frame(body);editor.pack(fill="x",pady=10)
+    editor=ttk.LabelFrame(body,text="Çek bilgileri",padding=(12,8));editor.pack(fill="x",pady=(0,8))
     fields={}
     for index,(c,label) in enumerate(zip(cols,("Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Açıklama"))):
-        ttk.Label(editor,text=label).grid(row=0,column=index,sticky="w")
-        widget=ttk.Combobox(editor,values=BANKS,width=23) if c=="bank" else ttk.Entry(editor,width=14)
-        widget.grid(row=1,column=index,sticky="ew",padx=(0,5));editor.columnconfigure(index,weight=1);fields[c]=widget
+        row,column=divmod(index,3)
+        ttk.Label(editor,text=label,style="FormField.TLabel").grid(row=row*2,column=column,sticky="w",pady=(4,2))
+        widget=(ttk.Combobox(editor,values=BANKS,width=18,style="Form.TCombobox") if c=="bank"
+                else h.DateEntry(editor,width=12,style="Form.TEntry") if c=="due"
+                else ttk.Entry(editor,width=14,style="Form.TEntry"))
+        widget.grid(row=row*2+1,column=column,sticky="ew",padx=(0,10));editor.columnconfigure(column,weight=1);fields[c]=widget
+    buttons=ttk.Frame(body);buttons.pack(fill="x",pady=(0,8))
+    ledger=ttk.Frame(body,style="TableCard.TFrame",padding=1);ledger.pack(fill="both",expand=True)
+    table=ttk.Treeview(ledger,columns=cols,show="headings",height=6)
+    for c,label,width in zip(cols,("Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Açıklama"),(180,120,190,110,120,220)):
+        anchor="e" if c=="amount" else "w"
+        table.heading(c,text=label,anchor=anchor);table.column(c,width=width,minwidth=70,anchor=anchor)
+    vertical=ttk.Scrollbar(ledger,orient="vertical",command=table.yview)
+    horizontal=ttk.Scrollbar(ledger,orient="horizontal",command=table.xview)
+    table.configure(yscrollcommand=vertical.set,xscrollcommand=horizontal.set)
+    table.grid(row=0,column=0,sticky="nsew");vertical.grid(row=0,column=1,sticky="ns");horizontal.grid(row=1,column=0,sticky="ew")
+    ledger.columnconfigure(0,weight=1);ledger.rowconfigure(0,weight=1)
+    table.tag_configure("alternate",background="#F1F6F2")
     records={}
-    total=ttk.Label(body,text="Toplam: 0,00 TL",font=("Segoe UI",13,"bold"));total.pack(anchor="e")
+    total=ttk.Label(footer,text="Toplam: 0,00 TL · 0 çek",style="FormField.TLabel",font=("Segoe UI",13,"bold"));total.pack(side="left")
     def update_total():
         total.config(text=f"Toplam: {h.invoice_money(sum(r[5] for r in records.values()))} TL · {len(records)} çek")
     def add_row():
@@ -175,7 +192,7 @@ def show_bordro(app,h,direction,cari_context=None):
             if any(norm(r[2]).lstrip("0")==norm(number).lstrip("0") and bank_identity(r[0],r[1])==bank_identity(bank,code) for r in records.values()):
                 raise ValueError("Bu çek bordroya zaten eklendi.")
             with h.connect() as db: check_duplicate(db,number,bank,code)
-            item=table.insert("","end",values=(bank,number,drawer,h.display_date(due),h.invoice_money(amount),note))
+            item=table.insert("","end",values=(bank,number,drawer,h.display_date(due),h.invoice_money(amount),note),tags=("alternate",) if len(records)%2 else ())
             records[item]=(bank,code,number,drawer,due,amount,note)
             for widget in fields.values(): widget.delete(0,"end")
             fields["bank"].focus_set();update_total()
@@ -183,11 +200,9 @@ def show_bordro(app,h,direction,cari_context=None):
     def remove():
         for item in table.selection(): records.pop(item,None);table.delete(item)
         update_total()
-    buttons=ttk.Frame(body);buttons.pack(fill="x")
-    ttk.Button(buttons,text="+ Çek Satırı Ekle",command=add_row).pack(side="left")
-    ttk.Button(buttons,text="Seçili Satırı Kaldır",command=remove).pack(side="left",padx=8)
-    footer=ttk.Frame(body);footer.pack(fill="x",pady=(16,0))
-    ttk.Label(footer,text="Borç işlemi cari hesaba bir kez işlenir. Teminat borcu değiştirmez.").pack(side="left")
+    ttk.Button(buttons,text="+ Çek Satırı Ekle",command=add_row,style="Primary.TButton").pack(side="left")
+    ttk.Button(buttons,text="Seçili Satırı Kaldır",command=remove,style="Danger.TButton").pack(side="left",padx=8)
+    ttk.Label(buttons,text="Borç: cariye bir kez işlenir. Teminat: bakiyeyi değiştirmez.",foreground="#52675A").pack(side="right")
     ttk.Button(footer,text="İptal",command=win.destroy).pack(side="right")
     def save():
         if any(w.get().strip() for w in fields.values()):
@@ -201,7 +216,7 @@ def show_bordro(app,h,direction,cari_context=None):
             return messagebox.showerror("Bordro kaydedilemedi",str(e),parent=win)
         win.destroy()
         app._refresh_selected_module()
-    ttk.Button(footer,text="Bordroyu Kaydet",command=save).pack(side="right",padx=8)
+    ttk.Button(footer,text="Bordroyu Kaydet",command=save,style="Primary.TButton").pack(side="right",padx=8)
     win.bind("<Escape>",lambda e:win.destroy())
     app.wait_window(win)
     if previous and previous.winfo_exists(): previous.grab_set()

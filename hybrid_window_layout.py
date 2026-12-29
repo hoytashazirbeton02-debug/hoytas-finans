@@ -129,27 +129,33 @@ def fit_work_area(window, parent=None):
     window.geometry(f"{width}x{height}+12+12")
 
 
-def scrollable_form(window):
+def scrollable_form(window, *, max_width=1100):
     """A fixed action bar outside this viewport stays visible even with long forms."""
     outer = ttk.Frame(window)
     outer.pack(fill="both", expand=True)
     outer.columnconfigure(0, weight=1)
     outer.rowconfigure(0, weight=1)
-    canvas = tk.Canvas(outer, highlightthickness=0, borderwidth=0, background="#F4F7ED")
+    canvas = tk.Canvas(outer, highlightthickness=0, borderwidth=0, background=WORKSPACE)
     canvas.grid(row=0, column=0, sticky="nsew")
     vertical = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
     vertical.grid(row=0, column=1, sticky="ns")
     horizontal = ttk.Scrollbar(outer, orient="horizontal", command=canvas.xview)
     horizontal.grid(row=1, column=0, sticky="ew")
     canvas.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-    body = ttk.Frame(canvas, padding=16)
-    item = canvas.create_window((0, 0), window=body, anchor="nw")
+    body = ttk.Frame(canvas, padding=(24, 18), style="FormCard.TFrame")
+    item = canvas.create_window((0, 16), window=body, anchor="nw")
 
     def size(_event=None):
-        width = max(canvas.winfo_width(), body.winfo_reqwidth())
+        viewport = max(1, canvas.winfo_width())
+        scale = max(1.0, float(window.tk.call("tk", "scaling"))/(96/72))
+        margin = round(18*scale)
+        width = max(1, min(round(max_width*scale), viewport-2*margin))
+        # Let extreme narrow windows scroll rather than collapse the input controls.
+        width = max(round(380*scale), width)
         if int(float(canvas.itemcget(item, "width"))) != width:
             canvas.itemconfigure(item, width=width)
-        canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.coords(item, max(margin,(viewport-width)//2), margin)
+        canvas.configure(scrollregion=(0,0,max(viewport,width+2*margin),max(canvas.winfo_height(),body.winfo_height()+2*margin)))
     body.bind("<Configure>", size, add="+")
     canvas.bind("<Configure>", size, add="+")
     window.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-int(e.delta/120), "units"), add="+")
@@ -181,3 +187,170 @@ def reserve_window_rows(window):
     adapt = getattr(app, "_adapt_action_rows", None)
     if adapt is not None:
         adapt(window)
+
+# Shared HOYTAŞ visual language. These helpers only change presentation.
+SURFACE = "#FFFFFF"
+WORKSPACE = "#EDF2EE"
+INK = "#20352B"
+DARK = "#174D30"
+GREEN = "#24643D"
+BORDER = "#D3DED5"
+GOLD = "#D7AF32"
+
+
+def configure_workspace_styles(style):
+    style.configure("TFrame", background=WORKSPACE)
+    style.configure("TLabel", background=WORKSPACE, foreground=INK, font=("Segoe UI", 10))
+    style.configure("TButton", background=SURFACE, foreground=DARK, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, borderwidth=1, relief="flat",
+                    padding=(12, 7), font=("Segoe UI", 9, "bold"))
+    style.map("TButton", background=[("disabled", "#E2E8E3"), ("pressed", "#D9E8DD"), ("active", "#E5F0E8")],
+              foreground=[("disabled", "#829087")])
+    style.configure("Primary.TButton", background=GREEN, foreground=SURFACE, bordercolor=GREEN)
+    style.map("Primary.TButton", background=[("disabled", "#D3DED5"), ("pressed", "#103C25"), ("active", DARK)],
+              foreground=[("disabled", "#829087"), ("!disabled", SURFACE)])
+    style.configure("Danger.TButton", background=SURFACE, foreground="#A12628", bordercolor="#E5CACE")
+    style.map("Danger.TButton", background=[("disabled", "#E2E8E3"), ("pressed", "#F2DCDD"), ("active", "#FBEDEE")],
+              foreground=[("disabled", "#829087"), ("!disabled", "#A12628")])
+    style.configure("Report.TButton", foreground="#315C49", background="#F1F7F2", bordercolor=BORDER)
+    style.configure("TMenubutton", background=SURFACE, foreground=DARK, bordercolor=BORDER)
+    style.configure("TRadiobutton", background=WORKSPACE, foreground=INK, padding=(4, 5),
+                    font=("Segoe UI", 10))
+    style.configure("TCheckbutton", background=WORKSPACE, foreground=INK, font=("Segoe UI", 9))
+    style.configure("ModuleHeader.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
+    style.configure("ModuleTitle.TLabel", background=SURFACE, foreground=DARK, font=("Segoe UI", 16, "bold"))
+    style.configure("Header.TCheckbutton", background=SURFACE, foreground=INK)
+    style.configure("Search.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid", padding=(10, 6))
+    style.configure("Search.TLabel", background=SURFACE, foreground="#44594C", font=("Segoe UI", 10, "bold"))
+    style.configure("TableCard.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
+    style.configure("Treeview", background=SURFACE, fieldbackground=SURFACE, foreground=INK, rowheight=34,
+                    font=("Segoe UI", 10))
+    style.configure("Treeview.Heading", background=DARK, foreground=SURFACE, bordercolor=DARK,
+                    font=("Segoe UI", 10, "bold"), padding=(9, 9))
+    style.map("Treeview.Heading", background=[("active", GREEN)])
+    style.map("Treeview", background=[("selected", "#D2E9D9")], foreground=[("selected", "#163F29")])
+    style.configure("FormCard.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
+    style.configure("FormField.TLabel", background=SURFACE, foreground=INK, font=("Segoe UI", 10, "bold"))
+    style.configure("FormHint.TLabel", background=SURFACE, foreground="#52675A", font=("Segoe UI", 10))
+    style.configure("Form.TEntry", padding=(10, 8), font=("Segoe UI", 11), fieldbackground=SURFACE,
+                    foreground=INK, bordercolor=BORDER)
+    style.configure("Form.TCombobox", padding=(9, 7), font=("Segoe UI", 11), fieldbackground=SURFACE,
+                    foreground=INK, bordercolor=BORDER)
+    style.map("Form.TEntry", bordercolor=[("focus", GREEN)])
+    style.map("Form.TCombobox", bordercolor=[("focus", GREEN)])
+    style.configure("FormFooter.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
+
+
+def action_style(text):
+    label = str(text).casefold().strip()
+    if label == "sil" or label.endswith(" sil") or label.startswith("kalıcı sil") or label == "sil / iptal":
+        return "Danger.TButton"
+    if ("pdf" in label or "excel" in label or "yazdır" in label or "döküm" in label):
+        return "Report.TButton"
+    if (label.startswith(("yeni ", "+ ", "kaydet", "tahsilat al", "tahsilat gir", "çek girişi", "kendi çekimizi", "maaş öde", "avans ver"))
+            or label.endswith((" ekle", " kaydet", " gir", " ödeme yap", " ödeme gir"))):
+        return "Primary.TButton"
+    return "TButton"
+
+
+def style_actions(root):
+    for widget in root.winfo_children():
+        if isinstance(widget, ttk.Button) and widget.cget("style") in ("", "TButton"):
+            widget.configure(style=action_style(widget.cget("text")))
+        if isinstance(widget, (ttk.Frame, ttk.LabelFrame, ttk.Notebook, tk.Frame)):
+            style_actions(widget)
+
+
+def style_module_header(page):
+    """Turn the existing title/actions into a responsive card; preserve widget commands."""
+    for bar in page.winfo_children():
+        if not isinstance(bar, ttk.Frame) or bar.winfo_manager() != "pack":
+            continue
+        controls = bar.winfo_children()
+        title = next((w for w in controls if isinstance(w, ttk.Label) and
+                      "bold" in str(w.cget("font")) and
+                      any(n in str(w.cget("font")) for n in ("15", "16", "18", "20"))), None)
+        if not title or any(not isinstance(w, (ttk.Button, ttk.Menubutton, ttk.Checkbutton, ttk.Label))
+                            or w.winfo_manager() != "pack" for w in controls):
+            continue
+        bar.configure(style="ModuleHeader.TFrame", height=55)
+        bar.pack_configure(pady=(0, 8))
+        title.configure(style="ModuleTitle.TLabel", font=("Segoe UI", 16, "bold"), foreground=DARK)
+        extras = [w for w in controls if w is not title]
+        for w in extras:
+            if isinstance(w, ttk.Checkbutton):
+                w.configure(style="Header.TCheckbutton")
+            elif isinstance(w, ttk.Label):
+                w.configure(style="Search.TLabel")
+        for w in controls:
+            w.pack_forget()
+        bar.pack_propagate(False)
+
+        def arrange(_event=None, panel=bar, heading=title, actions=tuple(extras)):
+            width = panel.winfo_width()
+            if width < 80:
+                return
+            margin = 12
+            available = max(1, width - 2*margin)
+            heading.configure(wraplength=available)
+            title_w = min(heading.winfo_reqwidth(), available)
+            sizes = [(w, min(w.winfo_reqwidth(), available), w.winfo_reqheight()) for w in actions]
+            need = sum(w+6 for _,w,_ in sizes)
+            height = max([heading.winfo_reqheight(), *(h for _,_,h in sizes)]) + 16
+            if title_w + need + 12 <= available:
+                heading.place(x=margin, y=(height-heading.winfo_reqheight())//2, width=title_w)
+                x = width-margin-need+6
+                for w, item_w, item_h in sizes:
+                    w.place(x=x, y=(height-item_h)//2, width=item_w)
+                    x += item_w+6
+            else:
+                heading.place(x=margin,y=8,width=title_w)
+                y = 8+heading.winfo_reqheight()+8
+                x = margin
+                row_height = max((h for _,_,h in sizes), default=0)+6
+                for w, item_w, item_h in sizes:
+                    if x > margin and x+item_w > width-margin:
+                        x=margin
+                        y+=row_height
+                    w.place(x=x,y=y,width=item_w)
+                    x+=item_w+6
+                height=y+(row_height if sizes else 0)+6
+            if int(panel.cget("height")) != height:
+                panel.configure(height=height)
+        bar.bind("<Configure>", arrange, add="+")
+        bar.after_idle(arrange)
+        page._hoytas_module_header = bar
+        return bar
+    return None
+
+
+def form_title(title):
+    prefix = "Kayıt Düzenle | "
+    if title.startswith(prefix):
+        name = title[len(prefix):]
+        names = {"cek":"Çek", "cari":"Cari kartı", "hareket":"Gelir / gider kaydı",
+                 "stok":"Stok kartı", "personel":"Personel kartı", "beton_satis":"Beton satışı",
+                 "fatura":"Fatura taslağı", "nakit_kasa":"Kasa işlemi", "santiye":"Şantiye",
+                 "stok_hareket":"Stok hareketi", "maas_odeme":"Maaş / avans işlemi",
+                 "banka_hareket":"Banka işlemi"}
+        return names.get(name, "Kayıt") + " düzenle"
+    return title
+
+
+def form_header(window, title, logo_loader=None):
+    head = tk.Frame(window, bg=DARK, padx=24, pady=12)
+    head.pack(side="top", fill="x")
+    if logo_loader:
+        logo = tk.Label(head, bg=DARK)
+        try:
+            logo_loader(logo, max_size=42)
+            if getattr(logo, "brand_image", None):
+                logo.pack(side="left", padx=(0, 12))
+        except (OSError, tk.TclError, ImportError):
+            pass
+    tk.Label(head, text="HOYTAŞ Finans", bg=DARK, fg=SURFACE,
+             font=("Segoe UI", 11, "bold")).pack(anchor="w")
+    tk.Label(head, text=form_title(title), bg=DARK, fg=SURFACE,
+             font=("Segoe UI", 19, "bold")).pack(anchor="w")
+    tk.Frame(window, background=GOLD, height=3).pack(side="top", fill="x")
+    return head
