@@ -45,7 +45,8 @@ class Bordro(unittest.TestCase):
             return values
         refresh=[]
         app=SimpleNamespace(prompt=form,_refresh_selected_module=lambda:refresh.append(True))
-        with patch.object(h,"connect",self.db),patch.object(h.messagebox,"showerror") as error:
+        original_connect=h.connect
+        with patch.object(h,"connect",lambda:original_connect(self.path)),patch.object(h.messagebox,"showerror") as error:
             h.HoytasApp.edit_selected(app,tree,"cek")
             error.assert_not_called()
         self.assertEqual(refresh,[True])
