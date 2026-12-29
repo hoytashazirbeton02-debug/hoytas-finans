@@ -3362,15 +3362,16 @@ class HoytasApp(tk.Tk):
             ttk.Label(frame, text="Gösterilecek kayıt yok.").pack(anchor="w", pady=5)
 
     def _tree(self, parent, columns, headings, widths=None, *, show_id=True, search_label="Listede Ara:", print_button=True, print_title=None):
-        searchbar = ttk.Frame(parent, style="Search.TFrame")
-        searchbar.pack(fill="x", pady=(8, 0))
-        ttk.Label(searchbar, text=search_label, style="Search.TLabel").pack(side="left")
+        is_module = str(parent) in self.tabs.tabs()
+        searchbar = ttk.Frame(parent, style="Search.TFrame" if is_module else "TFrame")
+        searchbar.pack(fill="x", pady=(8 if is_module else 6, 0))
+        ttk.Label(searchbar, text=search_label, style="Search.TLabel" if is_module else "TLabel").pack(side="left")
         search_var = tk.StringVar()
-        search_entry = ttk.Entry(searchbar, textvariable=search_var, width=18)
-        search_entry.pack(side="left", padx=(6, 4), fill="x", expand=True)
+        search_entry = ttk.Entry(searchbar, textvariable=search_var, width=18 if is_module else 32)
+        search_entry.pack(side="left", padx=(6, 4), fill="x" if is_module else "none", expand=is_module)
         ttk.Button(searchbar, text="Temizle", command=lambda v=search_var: v.set("")).pack(side="left")
-        frame = ttk.Frame(parent, style="TableCard.TFrame", padding=1)
-        frame.pack(fill="both", expand=True, pady=(5, 0))
+        frame = ttk.Frame(parent, style="TableCard.TFrame" if is_module else "TFrame", padding=1 if is_module else 0)
+        frame.pack(fill="both", expand=True, pady=(5 if is_module else 4, 0))
         tree = DateTreeview(frame, columns=columns, show="headings", height=6)
         if not show_id:
             tree.configure(displaycolumns=tuple(col for col in columns if col != "id"))
