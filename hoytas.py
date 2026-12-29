@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 187
+APP_VERSION = 188
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -6509,6 +6509,32 @@ class HoytasApp(tk.Tk):
                     v=parse_amount(v) if str(v).strip() else 0
                 vals.append(v)
             data=dict(zip(cols,vals))
+            if table == "cek":
+                # The prompt trims text. Preserve unchanged stored metadata (in
+                # particular the trailing space in a bordro with no note).
+                original = dict(zip(cols, row))
+                for key in ("yon", "banka", "banka_kodu", "cek_no", "kesideci_lehtar", "durum", "notlar"):
+                    if data[key] == str(original[key] or "").strip():
+                        data[key] = original[key]
+                data["vade"] = normalize_date(data["vade"])
+                if not data["vade"]:
+                    raise ValueError("Vade tarihi zorunludur.")
+                vals = [data[key] for key in cols]
+                if all(data[key] == original[key] for key in cols if key != "vade"):
+                    # A date correction is not a new collection or payment.
+                    # Never recreate, update or delete linked financial movements.
+                    from hybrid_cheque_bordro import is_bordro, TERMINAL
+                    with connect() as c:
+                        c.execute("BEGIN IMMEDIATE")
+                        latest = c.execute("SELECT " + ",".join(cols) + " FROM cek WHERE id=?", (rid,)).fetchone()
+                        if latest != tuple(row):
+                            raise ValueError("Çek değişti. Ekranı yenileyip tekrar deneyin.")
+                        if is_bordro(original["notlar"]) and (original["durum"] in TERMINAL or original["durum"] == "Tahsilde"):
+                            raise ValueError("İşlem görmüş çek düzenlenemez. Çek İşlemi ekranını kullanın.")
+                        if data["vade"] != original["vade"]:
+                            c.execute("UPDATE cek SET vade=? WHERE id=?", (data["vade"], rid))
+                    self._refresh_selected_module()
+                    return
             if "tarih" in data and data["tarih"]: datetime.strptime(data["tarih"],"%Y-%m-%d")
             if table=="beton_satis":
                 *_, data["toplam"] = concrete_sale_totals(

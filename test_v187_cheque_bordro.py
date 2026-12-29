@@ -29,6 +29,36 @@ class Bordro(unittest.TestCase):
             transition(db,rid,old,new,"2027-01-31",**kw)
     def balance(self):
         with self.db() as db:return [x[0] for x in db.execute("SELECT bakiye FROM cari_bakiye ORDER BY cari_id")]
+    def test_edit_due_date_preserves_bordro_and_financial_records(self):
+        from types import SimpleNamespace
+        rid,=self.entry(self.row("DUE"))
+        def snapshot():
+            with self.db() as db:
+                return {table:db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+                        for table in ("cek","hareket","banka_hareket","nakit_kasa")}
+        before=snapshot()
+        tree=SimpleNamespace(selection=lambda:("selected",),item=lambda *args:(rid,))
+        def form(title,fields,initial):
+            values={key:str(initial[key] if initial[key] is not None else "").strip()
+                    for key,*_ in fields}
+            values["vade"]="2027-04-30"
+            return values
+        refresh=[]
+        app=SimpleNamespace(prompt=form,_refresh_selected_module=lambda:refresh.append(True))
+        with patch.object(h,"connect",self.db),patch.object(h.messagebox,"showerror") as error:
+            h.HoytasApp.edit_selected(app,tree,"cek")
+            error.assert_not_called()
+        self.assertEqual(refresh,[True])
+        after=snapshot()
+        self.assertEqual(self.balance(),[158880,-500000])
+        for table in ("hareket","banka_hareket","nakit_kasa"):
+            self.assertEqual(after[table],before[table],table)
+        with self.db() as db:
+            columns=[r[1] for r in db.execute("PRAGMA table_info(cek)")]
+        expected=list(before["cek"][0]);expected[columns.index("vade")]="2027-04-30"
+        self.assertEqual(after["cek"],[tuple(expected)])
+        self.state(rid,"Portföyde","Tahsilde")
+
     def test_collection_and_retry(self):
         rid,=self.entry(self.row("123"));self.assertEqual(self.balance(),[158880,-500000])
         self.state(rid,"Portföyde","Tahsilde")

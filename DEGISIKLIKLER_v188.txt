@@ -1,0 +1,4 @@
+v188 - Çek vade tarihi düzeltmesi
+Çek bordrosunda boş açıklamanın sonundaki boşluk korunur.
+Yalnızca vade değiştiğinde cari, banka ve kasa kayıtları değişmez; mükerrer hareket oluşmaz.
+Mevcut veriler ve şema korunur.
