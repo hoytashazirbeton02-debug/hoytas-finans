@@ -202,8 +202,8 @@ def configure_workspace_styles(style):
     style.configure("TFrame", background=WORKSPACE)
     style.configure("TLabel", background=WORKSPACE, foreground=INK, font=("Segoe UI", 10))
     style.configure("TButton", background=SURFACE, foreground=DARK, bordercolor=BORDER,
-                    lightcolor=BORDER, darkcolor=BORDER, borderwidth=1, relief="flat",
-                    padding=(12, 7), font=("Segoe UI", 9, "bold"))
+                    lightcolor=BORDER, darkcolor=BORDER, borderwidth=0, relief="flat",
+                    padding=(12, 8), font=("Segoe UI", 9, "bold"))
     style.map("TButton", background=[("disabled", "#E2E8E3"), ("pressed", "#D9E8DD"), ("active", "#E5F0E8")],
               foreground=[("disabled", "#829087")])
     style.configure("Primary.TButton", background=GREEN, foreground=SURFACE, bordercolor=GREEN)
@@ -224,9 +224,9 @@ def configure_workspace_styles(style):
     style.configure("Search.TLabel", background=SURFACE, foreground="#44594C", font=("Segoe UI", 10, "bold"))
     style.configure("TableCard.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
     style.configure("Treeview", background=SURFACE, fieldbackground=SURFACE, foreground=INK, rowheight=34,
-                    font=("Segoe UI", 10))
+                    font=("Segoe UI", 9))
     style.configure("Treeview.Heading", background=DARK, foreground=SURFACE, bordercolor=DARK,
-                    font=("Segoe UI", 10, "bold"), padding=(9, 9))
+                    font=("Segoe UI", 9, "bold"), padding=(9, 11))
     style.map("Treeview.Heading", background=[("active", GREEN)])
     style.map("Treeview", background=[("selected", "#D2E9D9")], foreground=[("selected", "#163F29")])
     style.configure("FormCard.TFrame", background=SURFACE, bordercolor=BORDER, borderwidth=1, relief="solid")
