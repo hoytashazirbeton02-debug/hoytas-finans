@@ -56,6 +56,17 @@ def _apply_event(db, table, record_id, action, old_values, new_values):
     if current != before:
         raise ReplicaConflict(f"Local record differs: {table}/{record_id}")
 
+    if table == "cek" and after and (before is None or any(
+            before.get(k) != after.get(k) for k in ("cek_no","banka","banka_kodu"))):
+        # Offline replicas may independently enter the same cheque with different IDs.
+        # Reject the entire incoming batch rather than duplicate its cari movement.
+        from hybrid_cheque_bordro import check_duplicate
+        if (after.get("cek_no") or "").strip():
+            try:
+                check_duplicate(db,after["cek_no"],after.get("banka"),after.get("banka_kodu"),exclude=record_id)
+            except ValueError as exc:
+                raise ReplicaConflict(str(exc)) from exc
+
     if action == "INSERT":
         names = ", ".join(f'"{column}"' for column in columns)
         placeholders = ", ".join("?" for _ in columns)

@@ -58,7 +58,12 @@ class ChequeOperations(unittest.TestCase):
     def test_ambiguous_legacy_link_is_preserved(self):
         first = self.customers[0]
         target = self.add_cheque(first, "123", legacy=True)
-        self.add_cheque(first, "123", legacy=True)
+        # Create pre-upgrade duplicate directly: new entry prevents this condition.
+        with h.connect() as db:
+            db.execute("""INSERT INTO cek(yon,banka,cari_id,cek_no,vade,tutar,durum)
+                    VALUES('Alınan','Banka A',?,'123','2026-12-15',100,'Portföyde')""",(first,))
+            db.execute("""INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi)
+                    VALUES('2026-11-30',?,'Alacak','Çek','Alınan çek #123 - Banka A',100,'Çek')""",(first,))
         with patch.object(h.messagebox, "showerror") as error:
             self.delete_cheque(target)
         error.assert_called_once()
@@ -71,7 +76,7 @@ class ChequeOperations(unittest.TestCase):
         target = self.add_cheque(first, "123", legacy=True)
         other = self.add_cheque(first, "1234")
         self.app.prompt = lambda _, fields, initial: dict(
-            initial, cari_id=f"{second} - Deneme B", cek_no="1234", tutar="350", yon="Verilen",
+            initial, cari_id=f"{second} - Deneme B", cek_no="1234", banka="Banka B", tutar="350", yon="Verilen",
         )
         with patch.object(h.messagebox, "showerror") as error:
             h.HoytasApp.edit_selected(self.app, tree_for(target), "cek")

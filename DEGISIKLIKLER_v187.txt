@@ -1,0 +1,1 @@
+HOYTAŞ v187: Alınan/verilen çoklu çek bordrosu, cari hareket bağlantısı, teminat, banka tahsil/ödeme, ciro ve iade işlemleri. Aynı banka/seri kaydına giriş ve eşitleme kontrolü. Eski kayıtlar değiştirilmez; eski çeklerin otomatik durum işlemleri bağlantı doğrulaması yapılana kadar kapalıdır.

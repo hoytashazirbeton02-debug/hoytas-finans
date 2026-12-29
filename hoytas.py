@@ -41,7 +41,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 186
+APP_VERSION = 187
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -749,7 +749,7 @@ def connect(path=None):
     con.commit()
     return _enable_hybrid_capture(con)
 
-CHEQUE_STATES = ("Bekliyor", "Portföyde", "Tahsilde", "Ciro Edildi", "Tahsil Edildi", "Ödendi", "İade", "Karşılıksız")
+CHEQUE_STATES = ("Bekliyor", "Portföyde", "Teminat", "Tahsilde", "Ciro Edildi", "Tahsil Edildi", "Ödendi", "İade", "Karşılıksız")
 
 
 CHEQUE_STATUS_REPORTS = {
@@ -1481,10 +1481,10 @@ def cheque_movement_description(cheque_id, direction, number, bank):
 
 def is_managed_cheque_movement(db, movement_id):
     row = db.execute(
-        "SELECT aciklama FROM hareket WHERE id=? AND kategori='Çek' AND odeme_yontemi='Çek'",
+        "SELECT aciklama FROM hareket WHERE id=? AND kategori IN ('Çek','Çek Ciro','Çek İade') AND odeme_yontemi='Çek'",
         (movement_id,),
     ).fetchone()
-    return bool(row and (row[0] or "").startswith(("Alınan çek #", "Verilen çek #")))
+    return bool(row and ((row[0] or "").startswith(("Alınan çek #", "Verilen çek #")) or re.search(r"\[ÇEK:\d+\]$",row[0] or "")))
 
 
 def is_concrete_cheque(notes):
@@ -1500,6 +1500,9 @@ def cheque_movement_id(db, cheque_id, cheque):
         "SELECT id FROM hareket WHERE kategori='Çek' AND substr(aciklama, -?)=?",
         (len(marker), marker),
     ).fetchall()
+    from hybrid_cheque_bordro import is_collateral
+    if not matches and is_collateral(notes):
+        return None
     if not matches and customer is not None:
         description = f"{direction} çek #{number or ''} - {bank or ''}"
         kind = "Alacak" if direction == "Alınan" else "Borç"
@@ -4056,7 +4059,7 @@ class HoytasApp(tk.Tk):
         st.bind("<Double-1>", edit_sale)
 
         self._action_menu(header_tools, "Cari İşlemleri", [
-            ("Çek Girişi",lambda: refresh_card(self.add_cek,2)),
+            ("Çek Girişi",lambda: refresh_card(lambda ctx:self.open_cheque_bordro("Alınan",ctx),2)),
             ("Cari Hareket Ekle",lambda: refresh_card(self.add_hareket,0)),
         ]).pack(side="left",padx=3)
         ttk.Button(header_tools,text="Yenile",command=refresh_card).pack(side="left")
@@ -5423,7 +5426,8 @@ class HoytasApp(tk.Tk):
     def _build_cek(self):
         bar = ttk.Frame(self.cek_tab); bar.pack(fill="x")
         ttk.Label(bar, text="Alınan / Verilen Çekler", font=("Segoe UI", 16, "bold")).pack(side="left")
-        ttk.Button(bar, text="Yeni Çek Ekle", command=self.add_cek).pack(side="right")
+        ttk.Button(bar, text="Çek Girişi", command=lambda:self.open_cheque_bordro("Alınan")).pack(side="right")
+        ttk.Button(bar, text="Kendi Çekimizi Ver", command=lambda:self.open_cheque_bordro("Verilen")).pack(side="right",padx=8)
         filters = ttk.Frame(self.cek_tab)
         filters.pack(fill="x", pady=(4, 8))
         self.cheque_view = tk.StringVar(self.cek_tab, "all")
@@ -5440,9 +5444,43 @@ class HoytasApp(tk.Tk):
             ("ID","Yön","Banka","Çek No","Keşideci / Lehtar","Vade","Tutar (TL)","Durum","Notlar"), (50,100,130,120,220,110,120,110,250))
         row=ttk.Frame(self.cek_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Çeki Düzenle",command=lambda:self.edit_selected(self.cek_tree,"cek")).pack(side="left")
+        ttk.Button(row,text="Çek İşlemi",command=self.cheque_status_action).pack(side="left",padx=8)
         ttk.Button(row,text="Alınan Çekler PDF",command=lambda:self.export_pdf_report("Alınan Çekler Dökümü")).pack(side="left",padx=(8,0))
         ttk.Button(row,text="Verilen Çekler PDF",command=lambda:self.export_pdf_report("Verilen Çekler Dökümü")).pack(side="left",padx=(8,0))
         ttk.Button(row, text="Seçili Çeki Sil", command=lambda: self.delete_selected(self.cek_tree,"cek")).pack(side="right")
+
+    def open_cheque_bordro(self, direction, cari_context=None):
+        from hybrid_cheque_bordro import show_bordro
+        return show_bordro(self,sys.modules[__name__],direction,cari_context)
+
+    def cheque_status_action(self):
+        from hybrid_cheque_bordro import allowed_actions, is_bordro, transition
+        selected=self.cek_tree.selection()
+        if not selected:
+            return messagebox.showinfo("Çek seçin","Önce bir çek seçin.",parent=self)
+        rid=int(self.cek_tree.item(selected[0],"values")[0])
+        with connect() as db:
+            row=db.execute("SELECT yon,durum,notlar FROM cek WHERE id=?",(rid,)).fetchone()
+            names=[f"{i} - {n}" for i,n in db.execute("SELECT id,unvan FROM cari WHERE COALESCE(arsivli,0)=0 ORDER BY unvan")]
+        if not row or not is_bordro(row[2]):
+            return messagebox.showinfo("Eski çek kaydı","Bu çek eski sistemden geliyor. Cari bağlantısı doğrulanmadan otomatik işlem yapılmaz.",parent=self)
+        options=allowed_actions(row[0],row[1])
+        if not options:
+            return messagebox.showinfo("Tamamlanmış çek","Bu çekin işlemi tamamlandı.",parent=self)
+        d=self.prompt("Çek İşlemi",[
+            ("durum","İşlem","combo",list(options)),("tarih","İşlem tarihi (GG.AA.YYYY)","entry",None),
+            ("banka","Banka (tahsilat/ödeme için)","entry",None),("hesap","Banka hesabı","entry",None),
+            ("cari","Ciro edilecek cari (sadece ciro)","combo_search",[NO_CUSTOMER_SELECTION]+names)])
+        if not d: return
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                target=resolve_customer_id(db,d["cari"],allowed_types=None) if d["durum"]=="Ciro Edildi" else None
+                transition(db,rid,row[1],d["durum"],normalize_date(d["tarih"] or date.today().isoformat()),
+                           bank=d["banka"],account=d["hesap"],target=target)
+        except (ValueError,sqlite3.Error) as error:
+            return messagebox.showerror("Çek işlemi yapılamadı",str(error),parent=self)
+        self._refresh_selected_module()
 
     def _change_cheque_view(self):
         with connect() as db:
@@ -6382,6 +6420,11 @@ class HoytasApp(tk.Tk):
         sel=tree.selection()
         if not sel: return messagebox.showinfo("Kayıt seçin","Düzenlemek için önce bir satır seçin.",parent=self)
         rid=int(tree.item(sel[0],"values")[0])
+        if table == "banka_hareket":
+            with connect() as db:
+                value=db.execute("SELECT aciklama FROM banka_hareket WHERE id=?",(rid,)).fetchone()
+            if value and re.search(r"\[ÇEK:\d+\]$",value[0] or ""):
+                return messagebox.showinfo("Bağlı çek işlemi","Bu banka hareketi çek işlemine bağlıdır.",parent=self)
         if table == "maas_odeme":
             with connect() as db:
                 offset = db.execute("SELECT avans_id FROM maas_odeme WHERE id=?", (rid,)).fetchone()
@@ -6498,6 +6541,14 @@ class HoytasApp(tk.Tk):
                         raise ValueError("Çek değişti. Ekranı yenileyip tekrar deneyin.")
                     if data["tutar"] <= 0:
                         raise ValueError("Çek tutarı sıfırdan büyük olmalıdır.")
+                    from hybrid_cheque_bordro import check_duplicate,is_bordro,is_collateral,TERMINAL
+                    if any(data[key] != row[cols.index(key)] for key in ("cek_no","banka","banka_kodu")):
+                        check_duplicate(c,data["cek_no"],data["banka"],data["banka_kodu"],exclude=rid)
+                    if is_bordro(old_cheque[-1]):
+                        if row[cols.index("durum")] in TERMINAL or row[cols.index("durum")] == "Tahsilde":
+                            raise ValueError("İşlem görmüş çek düzenlenemez. Çek İşlemi ekranını kullanın.")
+                        if any(data[key] != row[cols.index(key)] for key in ("durum","notlar","yon","cari_id")):
+                            raise ValueError("Bordro, cari, yön ve durum değişikliği için Çek İşlemi ekranını kullanın.")
                     if is_concrete_cheque(old_cheque[-1]):
                         protected_fields = ("yon", "cari_id", "tutar", "notlar")
                         if any(data[key] != row[cols.index(key)] for key in protected_fields):
@@ -6505,7 +6556,7 @@ class HoytasApp(tk.Tk):
                         movement_id = None
                     else:
                         movement_id = cheque_movement_id(c, rid, old_cheque)
-                    if data["cari_id"] is not None and not is_concrete_cheque(old_cheque[-1]):
+                    if data["cari_id"] is not None and not is_concrete_cheque(old_cheque[-1]) and not is_collateral(old_cheque[-1]):
                         kind = "Alacak" if data["yon"] == "Alınan" else "Borç"
                         description = cheque_movement_description(rid, data["yon"], data["cek_no"], data["banka"])
                         values = (data["cari_id"], kind, description, data["tutar"])
@@ -7420,6 +7471,13 @@ class HoytasApp(tk.Tk):
         selected_id = d.get("fatura", "").split(" - ", 1)[0]
         fatura_id = invoice_id if invoice_id is not None else (int(selected_id) if selected_id.isdigit() else None)
         with connect() as c:
+            if d["yontem"] == "Çek":
+                c.execute("BEGIN IMMEDIATE")
+                from hybrid_cheque_bordro import check_duplicate
+                try:
+                    check_duplicate(c,d["cek_no"],d["banka"])
+                except ValueError as error:
+                    return messagebox.showerror("Çek kaydedilemedi",str(error),parent=self)
             if fatura_id is not None:
                 updated = c.execute("""UPDATE fatura SET odenen=odenen+?
                     WHERE id=? AND cari_id=? AND durum NOT IN ('İptal edildi','EDM Arşiv')
@@ -7496,6 +7554,8 @@ class HoytasApp(tk.Tk):
             cari_id = int(d["cari"].split(" - ",1)[0]) if " - " in d["cari"] else None
         except ValueError:
             return messagebox.showerror("Hatalı bilgi","Tarih GG.AA.YYYY biçiminde, tutar ise sıfırdan büyük sayı olmalıdır.")
+        if cari_id and d["odeme"]=="Çek":
+            return messagebox.showinfo("Çek işlemi","Cari çekleri Çek Girişi ekranından kaydedin; cari hareket otomatik oluşur.",parent=self)
         with connect() as c:
             c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",
                 (tarih,cari_id,d["tur"],d["kategori"],d["aciklama"],tutar,d["odeme"]))
@@ -7515,13 +7575,19 @@ class HoytasApp(tk.Tk):
             cari_id=int(d["cari"].split(" - ",1)[0]) if " - " in d["cari"] else None
             banka_kodu,banka=(d["banka"].split(" - ",1)+[""])[:2] if " - " in d["banka"] else ("",d["banka"])
         except ValueError:return messagebox.showerror("Hatalı bilgi","Vade GG.AA.YYYY biçiminde ve tutar sıfırdan büyük olmalıdır.")
-        with connect() as c:
-            cheque = c.insert_shared("INSERT INTO cek(yon,banka,banka_kodu,cari_id,cek_no,kesideci_lehtar,vade,tutar,durum,notlar) VALUES(?,?,?,?,?,?,?,?,?,?)",(d["yon"],banka,banka_kodu,cari_id,d["cek_no"],d["taraf"],d["vade"],tutar,d["durum"],d["notlar"]))
-            if cari_id:
-                # Alınan çek müşteri alacağını tahsilat gibi azaltır; verilen çek
-                # ise cari borcu/alacak yönünde ters etki oluşturur.
-                move_type = "Alacak" if d["yon"] == "Alınan" else "Borç"
-                c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",(datetime.now().strftime("%Y-%m-%d"),cari_id,move_type,"Çek",cheque_movement_description(cheque.lastrowid, d["yon"], d["cek_no"], banka),tutar,"Çek"))
+        try:
+            with connect() as c:
+                c.execute("BEGIN IMMEDIATE")
+                from hybrid_cheque_bordro import check_duplicate
+                check_duplicate(c,d["cek_no"],banka,banka_kodu)
+                cheque = c.insert_shared("INSERT INTO cek(yon,banka,banka_kodu,cari_id,cek_no,kesideci_lehtar,vade,tutar,durum,notlar) VALUES(?,?,?,?,?,?,?,?,?,?)",(d["yon"],banka,banka_kodu,cari_id,d["cek_no"],d["taraf"],d["vade"],tutar,d["durum"],d["notlar"]))
+                if cari_id:
+                    # Alınan çek müşteri alacağını tahsilat gibi azaltır; verilen çek
+                    # ise cari borcu/alacak yönünde ters etki oluşturur.
+                    move_type = "Alacak" if d["yon"] == "Alınan" else "Borç"
+                    c.insert_shared("INSERT INTO hareket(tarih,cari_id,tur,kategori,aciklama,tutar,odeme_yontemi) VALUES(?,?,?,?,?,?,?)",(datetime.now().strftime("%Y-%m-%d"),cari_id,move_type,"Çek",cheque_movement_description(cheque.lastrowid, d["yon"], d["cek_no"], banka),tutar,"Çek"))
+        except (ValueError,sqlite3.Error) as error:
+            return messagebox.showerror("Çek kaydedilemedi",str(error),parent=self)
         self._refresh_selected_module()
 
     def add_stok(self):
@@ -7613,6 +7679,13 @@ class HoytasApp(tk.Tk):
         except ValueError:
             return messagebox.showerror("Hatalı bilgi","Tarih GG.AA.YYYY olmalı; metreküp sıfırdan büyük olmalı. Fiyatı boş bırakabilirsiniz (0 TL kaydedilir); fiyat, pompa ve mikser nakliye ücreti negatif olamaz. 30,5 gibi küsurat girebilirsiniz.")
         with connect() as c:
+            if cari_id and d["durum"] == "Tahsil Edildi" and d.get("odeme_yontemi") == "Çek":
+                c.execute("BEGIN IMMEDIATE")
+                from hybrid_cheque_bordro import check_duplicate
+                try:
+                    check_duplicate(c,d.get("cek_no"),d.get("banka"))
+                except ValueError as error:
+                    return messagebox.showerror("Çek kaydedilemedi",str(error),parent=self)
             cur=c.insert_shared("INSERT INTO beton_satis(tarih,cari_id,santiye_id,beton_cinsi,miktar_m3,birim_fiyat,pompa_ucreti,mikser_nakliye_ucreti,toplam,odeme_durumu,aciklama) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (tarih,cari_id,santiye_id,d["beton_cinsi"],miktar,fiyat,pompa_ucreti,nakliye,toplam,d["durum"],d["aciklama"]))
             sale_id=cur.lastrowid
@@ -7651,6 +7724,11 @@ class HoytasApp(tk.Tk):
         if protected:
             return messagebox.showinfo("Bağlı fatura kaydı", "Fatura, satış ve cari farkı birlikte korunur. "
                 "Tahsilat yoksa eşleştirme işlemini İşlem Geri Al ile geri alabilirsiniz.", parent=self)
+        if table == "banka_hareket":
+            with connect() as db:
+                value=db.execute("SELECT aciklama FROM banka_hareket WHERE id=?",(row_id,)).fetchone()
+            if value and re.search(r"\[ÇEK:\d+\]$",value[0] or ""):
+                return messagebox.showinfo("Bağlı çek işlemi","Bu banka hareketi çek işlemine bağlıdır.",parent=self)
         if table == "fatura":
             with connect() as check_c:
                 paid = check_c.execute("SELECT COUNT(*) FROM fatura_tahsilat WHERE fatura_id=?", (row_id,)).fetchone()[0]
@@ -7670,6 +7748,8 @@ class HoytasApp(tk.Tk):
             if getattr(self, "current_user", {}).get("role") != "Yönetici":
                 return messagebox.showinfo("Yetki gerekli", "Kalıcı cari silme işlemi yöneticiye açıktır.", parent=self)
             with connect() as c:
+                if c.execute("SELECT 1 FROM cek WHERE cari_id=? AND notlar LIKE 'Bordro %' UNION SELECT 1 FROM hareket WHERE cari_id=? AND kategori='Çek Ciro'",(row_id,row_id)).fetchone():
+                    return messagebox.showerror("Bağlı çek bordrosu","Cari silinemez; çek bordrosu veya ciro kaydı var. Arşive alın.",parent=self)
                 receipt_count = c.execute("""SELECT COUNT(*) FROM fatura_tahsilat ft
                     JOIN fatura f ON f.id=ft.fatura_id WHERE f.cari_id=?""", (row_id,)).fetchone()[0]
             if receipt_count:
@@ -7738,6 +7818,10 @@ class HoytasApp(tk.Tk):
                 ).fetchone()
                 if cheque is None:
                     return
+                from hybrid_cheque_bordro import is_bordro,TERMINAL
+                status=c.execute("SELECT durum FROM cek WHERE id=?",(row_id,)).fetchone()[0]
+                if is_bordro(cheque[-1]) and status in (*TERMINAL,"Tahsilde"):
+                    return messagebox.showerror("Çek korunuyor","İşlem görmüş çek silinemez.",parent=self)
                 try:
                     movement_id = cheque_movement_id(c, row_id, cheque)
                 except ValueError as error:
