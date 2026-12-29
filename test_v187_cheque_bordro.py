@@ -84,7 +84,8 @@ class Bordro(unittest.TestCase):
                 errors.append(e)
                 for w in root.winfo_children():
                     if isinstance(w,tk.Toplevel):w.destroy()
-        with patch.object(h,"connect",self.db),patch.object(h.messagebox,"showerror",side_effect=lambda *a,**kw:errors.append(a)):
+        original_connect=h.connect
+        with patch.object(h,"connect",lambda:original_connect(self.path)),patch.object(h.messagebox,"showerror",side_effect=lambda *a,**kw:errors.append(a)):
             root.after(100,drive)
             root.after(5000,lambda:[w.destroy() for w in root.winfo_children() if isinstance(w,tk.Toplevel)])
             show_bordro(root,h,"Alınan",(1,"Müşteri"))
