@@ -1,11 +1,14 @@
 """Allocate distinct local identifiers to offline replicas of a shared baseline."""
 import re
 
-TABLES = (
+BASELINE_TABLES = (
     "cari", "beton_satis", "hareket", "santiye",
     "fatura", "fatura_tahsilat", "gelen_fatura", "gelen_fatura_odeme",
     "cek", "nakit_kasa", "banka_hareket",
 )
+ADDED_TABLES = ("personel", "maas_odeme", "personel_puantaj", "puantaj_onay",
+                "stok", "stok_hareket", "mastarci_hesap")
+TABLES = BASELINE_TABLES + ADDED_TABLES
 BLOCK = 1 << 40
 MAX_SLOT = 4095
 INSERT = re.compile(r"INSERT INTO (" + "|".join(TABLES) + r")\s*\(", re.I)
