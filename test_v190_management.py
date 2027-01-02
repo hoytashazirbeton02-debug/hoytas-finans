@@ -93,13 +93,14 @@ class ManagementTests(unittest.TestCase):
     def test_replica_pricing_single_batch_and_conflict(self):
         from unittest.mock import patch
         import os,sqlite3
+        from contextlib import closing
         from hybrid_audit_bridge import pending_batches
         from hybrid_inbound import apply_batch,ReplicaConflict
         other=self.path+".other"
         stale=self.path+".stale"
-        with sqlite3.connect(self.path) as src:
+        with closing(sqlite3.connect(self.path)) as src:
             for target in (other,stale):
-                with sqlite3.connect(target) as dest:src.backup(dest)
+                with closing(sqlite3.connect(target)) as dest:src.backup(dest)
         with patch.dict(os.environ,{"HOYTAS_HYBRID_CAPTURE":"1"}):
             rows=self.quote()
             self.price(rows,{1:"2800",2:"3100"})
