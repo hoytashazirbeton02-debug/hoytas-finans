@@ -3743,9 +3743,8 @@ class HoytasApp(tk.Tk):
         if sales or last_activity:
             ttk.Label(top,text=f"Toplam beton: {format_m3(total_m3)} m³   |   Son hareket: {display_date(last_activity) if last_activity else '—'}",
                       style="Statement.TLabel",padding=(2,2)).pack(anchor="w")
-        ttk.Label(top,text=f"Son nakit / banka tahsilatı: {display_date(last_receipt) if last_receipt else '—'}",style="Statement.TLabel").pack(anchor="w")
         payment_labels = customer_payment_lines(payment_details)
-        if open_invoice or unbilled_count:
+        if open_invoice:
             ttk.Label(top, text=(f"Faturalı kalan: {invoice_money(open_invoice / 100)} TL   |   "
                   f"Faturaya bağlanmamış: {unbilled_count} satış · {invoice_money(unbilled_amount / 100)} TL"),
                   style="CariSummary.TLabel", padding=(10, 4)).pack(fill="x", pady=(3, 0))
@@ -3941,7 +3940,6 @@ class HoytasApp(tk.Tk):
             site_picker.pack(side="left", padx=5)
         ttk.Button(toolbar, text="Yeni Beton Satışı",
                    command=lambda: refresh_card(self.add_beton, 1)).pack(side="left", padx=4)
-        ttk.Button(toolbar,text="Toplu Fiyatlandırma",command=lambda: self.open_bulk_pricing(cari_context)).pack(side="left",padx=4)
 
         def visible_sales():
             return [st.item(item, "values") for item in st.get_children()]
@@ -3996,6 +3994,7 @@ class HoytasApp(tk.Tk):
                 ORDER BY 3, 2, 4""", (cari_id, cari_id)).fetchall()
         invoice_frame = ttk.Frame(nb, padding=6)
         nb.add(invoice_frame, text=f"Faturalar ({len(invoices)})")
+        ttk.Label(invoice_frame,text=f"Faturalı kalan: {invoice_money(open_invoice / 100)} TL  |  Faturaya bağlanmamış: {unbilled_count} satış · {invoice_money(unbilled_amount / 100)} TL",style="CariSummary.TLabel",padding=6).pack(fill="x",pady=(0,4))
         invoice_actions = ttk.Frame(invoice_frame)
         invoice_actions.pack(fill="x", pady=(0, 6))
         new_invoice_actions = [
@@ -4048,6 +4047,7 @@ class HoytasApp(tk.Tk):
         nb.insert(2,payment_frame,text=f"Tahsilatlar ({len(payment_rows)})")
         pay_actions=ttk.Frame(payment_frame)
         pay_actions.pack(fill="x")
+        ttk.Label(payment_frame,text=f"Son nakit / banka tahsilatı: {display_date(last_receipt) if last_receipt else '—'}",style="Statement.TLabel").pack(anchor="w")
         for items in (payment_labels[:3],payment_labels[3:]):
             ttk.Label(payment_frame,text="   |   ".join(f"{label}: {invoice_money(amount / 100)} TL" for label,amount in items),
                       style="CariSummary.TLabel",padding=(8,4)).pack(fill="x",pady=(2,0))
@@ -4088,6 +4088,7 @@ class HoytasApp(tk.Tk):
         st.bind("<Double-1>", edit_sale)
 
         self._action_menu(header_tools, "Cari İşlemleri", [
+            ("Toplu Fiyatlandırma",lambda: self.open_bulk_pricing(cari_context)),
             ("Tahsilat Takibi / Özel Fiyatlar",lambda: management.edit_tracking(self,sys.modules[__name__],cari_context)),
             ("Mutabakat Belgesi",lambda: management.reconciliation(self,sys.modules[__name__],cari_context)),
             ("WhatsApp için Özet Kopyala",lambda: management.copy_summary(self,sys.modules[__name__],cari_context)),
