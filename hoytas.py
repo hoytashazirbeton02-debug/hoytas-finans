@@ -6633,6 +6633,11 @@ class HoytasApp(tk.Tk):
             for key in ("tutar","miktar","miktar_m3","birim_fiyat","maas"):
                 if key in data and data[key] is not None and data[key] < 0: raise ValueError("Tutar, miktar ve fiyat negatif olamaz.")
             with connect() as c:
+                if table == "cari":
+                    c.execute("BEGIN IMMEDIATE")
+                    latest = c.execute("SELECT "+",".join(cols)+" FROM cari WHERE id=?",(rid,)).fetchone()
+                    if latest != tuple(row):
+                        raise ValueError("Cari bilgileri değişti. Kayıt ekranını yeniden açın.")
                 if table in ("fatura", "beton_satis", "hareket"):
                     c.execute("BEGIN IMMEDIATE")
                     if table == "hareket" and is_managed_cheque_movement(c, rid):

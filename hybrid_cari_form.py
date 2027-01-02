@@ -64,7 +64,10 @@ def show_cari_form(app, title, initial, api):
     api.set_app_window_icon(win)
     result = {}
     initial = dict(initial or {})
-    note, classification, details = unpack_notes(initial.get("notlar"))
+    from hybrid_management import TRACKING_LINE
+    original_notes = str(initial.get("notlar") or "")
+    tracking_marker = TRACKING_LINE.search(original_notes)
+    note, classification, details = unpack_notes(TRACKING_LINE.sub("",original_notes))
     if not classification and initial:
         classification = "Firma" if api.debt_customer_group(initial.get("unvan"), initial.get("vergi_no"), initial.get("notlar")) == "Firmalar" else "Şahıs"
     group = next((label for label, value in GROUPS.items() if value == initial.get("tur")), "Beton Müşterisi")
@@ -111,6 +114,8 @@ def show_cari_form(app, title, initial, api):
         values["adres"] = widgets["adres"].get("1.0", "end-1c")
         try:
             result.update(form_values(values))
+            if tracking_marker:
+                result["notlar"] = tracking_marker.group(0).rstrip("\r\n")+"\n"+result["notlar"]
         except ValueError as error:
             status.configure(text=str(error))
             widgets["unvan"].focus_set()

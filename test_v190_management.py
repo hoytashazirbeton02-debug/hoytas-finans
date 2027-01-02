@@ -165,5 +165,13 @@ class ManagementTests(unittest.TestCase):
         with self.db() as db:
             rows=dict(m.reconciliation_rows(db,h,(1,"Örnek"),"2026-12-31"))
             self.assertEqual(rows["Toplam borç"],"1.100,00 TL")
+            from types import SimpleNamespace
+            from pypdf import PdfReader
+            path=self.path+".pdf"
+            pdf_rows=m.reconciliation_rows(db,h,(1,"Örnek"),"2026-12-31")
+        h.HoytasApp.generate_pdf(SimpleNamespace(),"Cari Mutabakat Belgesi",path,display_rows=pdf_rows)
+        text=" ".join(page.extract_text() for page in PdfReader(path).pages)
+        self.assertIn("1.100,00 TL",text)
+        self.assertIn("Mutabakat",text)
 
 if __name__=="__main__":unittest.main()
