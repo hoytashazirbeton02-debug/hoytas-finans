@@ -1,0 +1,1 @@
+Personel puantajı, mesai onayları, maaş/avans, personel, stok ve mastarcı kayıtları ortak senkronizasyona dahil edildi. Ana bilgisayarın önceki yerel kayıtları tek sefer kuyruğa alınır. Farklı kayıtlar otomatik ezilmez. IBAN yerel kalır. İki bilgisayarlı geçiş ve çakışma testleri eklendi.

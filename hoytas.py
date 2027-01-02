@@ -43,7 +43,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 191
+APP_VERSION = 192
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -435,11 +435,12 @@ class ClosingSQLiteConnection(sqlite3.Connection):
 def _enable_hybrid_capture(con):
     if os.environ.get("HOYTAS_HYBRID_CAPTURE") == "1":
         try:
-            from hybrid_audit_bridge import install_capture
+            from hybrid_audit_bridge import install_capture, seed_extended_tables
             from hybrid_identity import replica_slot
 
             con.hybrid_slot = replica_slot(con)
             install_capture(con, con.capture_batch_id)
+            seed_extended_tables(con)
         except Exception:
             con.close()
             raise
@@ -615,12 +616,12 @@ def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *, hour
         amount = puantaj_girilen_mesai_tutari(hourly, overtime)
     if amount <= 0:
         raise ValueError("Onay için pozitif bir mesai tutarı olmalı.")
-    payment_id = db.execute("""INSERT INTO maas_odeme
+    payment_id = db.insert_shared("""INSERT INTO maas_odeme
         (tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu)
         VALUES(?,?,?,?,'',?,'Mesai')""",
         (date.today().isoformat(), personel_id, period, str(amount),
          f"Puantaj · {overtime // 60} sa {overtime % 60} dk")).lastrowid
-    db.execute("""INSERT INTO puantaj_onay
+    db.insert_shared("""INSERT INTO puantaj_onay
         (personel_id,donem,odeme_id,maas,bolen,katsayi,mesai_dakika,saatlik_mesai_ucreti)
         VALUES(?,?,?,?,?,?,?,?)""", (personel_id, period, payment_id, str(salary), divisor, factor, overtime, hourly))
 
@@ -5684,6 +5685,7 @@ class HoytasApp(tk.Tk):
         first = date.today().replace(day=1)
         week = 0
         selected = None
+        loaded_form = None
         roster = {}
         daily = {}
         approved = {}
@@ -5704,6 +5706,7 @@ class HoytasApp(tk.Tk):
         inline_entry = None
         period_label = tk.StringVar(win)
         summary = tk.StringVar(win)
+        sync_notice = tk.StringVar(win)
         preview = tk.StringVar(win)
         statuses = ("Çalıştı", "İzin", "Devamsız", "Tatil")
         sunday_header, sunday_cell = "#653A91", "#EDE1FA"
@@ -5743,6 +5746,7 @@ class HoytasApp(tk.Tk):
         monthly = ttk.LabelFrame(left, text="Aylık Özet", padding=10)
         monthly.pack(fill="x", pady=(10, 0))
         ttk.Label(monthly, textvariable=summary, wraplength=620, justify="left").pack(anchor="w")
+        ttk.Label(monthly, textvariable=sync_notice, foreground="#815500").pack(anchor="w")
         settings = ttk.Frame(monthly)
         settings.pack(fill="x", pady=(8, 0))
         ttk.Label(settings, text="Saatlik mesai ücreti (TL)").pack(side="left")
@@ -5891,8 +5895,11 @@ class HoytasApp(tk.Tk):
             except ArithmeticError:
                 preview.set("Saatleri ve mola süresini kontrol edin.")
 
+        def form_state():
+            return tuple(v.get() for v in (status, start, end, pause, manual, rate, paid_days))
+
         def choose(pid, day, *, focus_cell=False):
-            nonlocal selected
+            nonlocal selected, loaded_form
             previous_pid = selected[0] if selected else None
             if previous_pid is not None and previous_pid != pid:
                 if previous_pid not in approved:
@@ -5923,6 +5930,7 @@ class HoytasApp(tk.Tk):
             delete_button.configure(state="normal" if row and not locked else "disabled")
             show_summary()
             render()
+            loaded_form = form_state()
             if focus_cell and is_sunday and not locked:
                 status_box.focus_set()
             elif focus_cell and inline_entry is not None:
@@ -5982,6 +5990,7 @@ class HoytasApp(tk.Tk):
 
         def refresh():
             nonlocal roster, daily, approved, selected
+            sync_notice.set("")
             until = first.replace(day=day_range()).isoformat()
             with connect() as db:
                 roster = {pid: (name, salary) for pid, name, salary in db.execute(
@@ -6034,7 +6043,7 @@ class HoytasApp(tk.Tk):
                     else:
                         durations, override = daily_durations()
                         times = (start.get(), end.get()) if daily_status() == "Çalıştı" else ("", "")
-                        db.execute("""INSERT INTO personel_puantaj
+                        db.insert_shared("""INSERT INTO personel_puantaj
                             (personel_id,tarih,durum,baslangic,bitis,mola,normal_dakika,net_dakika,mesai_dakika,manuel_mesai_dakika)
                             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(personel_id,tarih) DO UPDATE SET
                             durum=excluded.durum,baslangic=excluded.baslangic,bitis=excluded.bitis,
@@ -6154,6 +6163,19 @@ class HoytasApp(tk.Tk):
             variable.trace_add("write", daily_preview)
         for variable in (rate, paid_days):
             variable.trace_add("write", show_summary)
+        def remote_refresh():
+            if loaded_form is None or form_state() == loaded_form:
+                refresh()
+            else:
+                sync_notice.set("Yeni ortak kayıtlar var. Girişinizi tamamlayıp Yenile'ye basın.")
+
+        if not hasattr(self, "_puantaj_refreshers"):
+            self._puantaj_refreshers = []
+        self._puantaj_refreshers.append(remote_refresh)
+        def detach(event):
+            if event.widget is win and remote_refresh in self._puantaj_refreshers:
+                self._puantaj_refreshers.remove(remote_refresh)
+        win.bind("<Destroy>", detach, add="+")
         week = (date.today().day - 1) // 7
         refresh()
 
@@ -6260,7 +6282,7 @@ class HoytasApp(tk.Tk):
                           total, data["aciklama"], data["musteri"])
                 with connect() as db:
                     if record_id is None:
-                        db.execute("""INSERT INTO mastarci_hesap
+                        db.insert_shared("""INSERT INTO mastarci_hesap
                             (tarih,mastarci,santiye,miktar_m3,birim_fiyat,hakedis_kurus,aciklama,musteri)
                             VALUES(?,?,?,?,?,?,?,?)""", values)
                     else:
@@ -6838,7 +6860,7 @@ class HoytasApp(tk.Tk):
                 current=c.execute("SELECT miktar FROM stok WHERE id=?",(sid,)).fetchone()[0]
                 new=current+qty if d["yon"]=="Giriş" else current-qty
                 if new<0: raise ValueError("Çıkış miktarı mevcut stoktan fazla olamaz.")
-                c.execute("INSERT INTO stok_hareket(tarih,stok_id,yon,miktar,aciklama) VALUES(?,?,?,?,?)",(dt,sid,d["yon"],qty,d["aciklama"]))
+                c.insert_shared("INSERT INTO stok_hareket(tarih,stok_id,yon,miktar,aciklama) VALUES(?,?,?,?,?)",(dt,sid,d["yon"],qty,d["aciklama"]))
                 c.execute("UPDATE stok SET miktar=? WHERE id=?",(new,sid))
             self._refresh_selected_module()
         except Exception as e: messagebox.showerror("Stok hareketi kaydedilemedi",str(e),parent=self)
@@ -6870,7 +6892,7 @@ class HoytasApp(tk.Tk):
             period = date.fromisoformat(data["donem"] + "-01").strftime("%Y-%m")
             cents = mastarci_odeme_kurus(data["tutar"])
             with connect() as db:
-                inserted = db.execute("""INSERT INTO maas_odeme
+                inserted = db.insert_shared("""INSERT INTO maas_odeme
                     (tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu,avans_id)
                     SELECT ?,personel_id,?,?,'',?,?,id FROM maas_odeme WHERE id=?""",
                     (day, period, cents / 100, data["aciklama"], ADVANCE_OFFSET, choices[data["avans"]]))
@@ -6912,7 +6934,7 @@ class HoytasApp(tk.Tk):
                 datetime.strptime(data["donem"] + "-01", "%Y-%m-%d")
             method = data.get("yontem", "") if data["islem_turu"] in ("Maaş", "Nakit Avans") else ""
             with connect() as db:
-                db.execute("""INSERT INTO maas_odeme(tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu)
+                db.insert_shared("""INSERT INTO maas_odeme(tarih,personel_id,donem,tutar,yontem,aciklama,islem_turu)
                     VALUES(?,?,?,?,?,?,?)""", (day, pid, data["donem"], amount,
                     method, data["aciklama"], data["islem_turu"]))
             self._refresh_selected_module()
@@ -7783,7 +7805,7 @@ class HoytasApp(tk.Tk):
         except ValueError:
             return messagebox.showerror("Hatalı bilgi","Malzeme adı gerekli; miktar ve fiyat negatif olamaz.")
         with connect() as c:
-            c.execute("INSERT INTO stok(kod,ad,birim,miktar,birim_fiyat) VALUES(?,?,?,?,?)",
+            c.insert_shared("INSERT INTO stok(kod,ad,birim,miktar,birim_fiyat) VALUES(?,?,?,?,?)",
                       (d["kod"],d["ad"],d["birim"],miktar,fiyat))
         self._refresh_selected_module()
 
@@ -7823,7 +7845,7 @@ class HoytasApp(tk.Tk):
         except ValueError as error:
             return messagebox.showerror("Hatalı bilgi", str(error), parent=self)
         with connect() as c:
-            personel = c.execute("INSERT INTO personel(ad,gorev,telefon,maas,notlar) VALUES(?,?,?,?,?)",
+            personel = c.insert_shared("INSERT INTO personel(ad,gorev,telefon,maas,notlar) VALUES(?,?,?,?,?)",
                       (d["ad"],d["gorev"],d["telefon"],maas,d["notlar"])).lastrowid
             save_personel_iban(c, personel, iban)
         self._refresh_selected_module()
@@ -8229,6 +8251,8 @@ class HoytasApp(tk.Tk):
 
         if hasattr(self, 'alisveris_tree'):
             self.refresh_alisveris_cari()
+        for refresh_puantaj in tuple(getattr(self, '_puantaj_refreshers', ())):
+            refresh_puantaj()
         elapsed = time.monotonic() - started
         if elapsed > 1.0:
             try:

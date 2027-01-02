@@ -3,7 +3,7 @@ import hashlib
 import json
 
 
-from hybrid_identity import TABLES
+from hybrid_identity import TABLES, ADDED_TABLES
 
 TRACKED_TABLES = frozenset(TABLES)
 
@@ -53,8 +53,19 @@ def _apply_event(db, table, record_id, action, old_values, new_values):
 
     row = db.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
     current = dict(zip(columns, row)) if row is not None else None
+    # Legacy baseline history can already contain exactly the primary's row.
+    # Identical initial inserts are no-ops; differing data remains a conflict.
+    if table in ADDED_TABLES and action == "INSERT" and current == after:
+        return
     if current != before:
         raise ReplicaConflict(f"Local record differs: {table}/{record_id}")
+
+    if action == "INSERT" and table in ("personel_puantaj", "puantaj_onay"):
+        period = "tarih" if table == "personel_puantaj" else "donem"
+        match = db.execute(f"SELECT id FROM {table} WHERE personel_id=? AND {period}=?",
+                           (after["personel_id"], after[period])).fetchone()
+        if match is not None:
+            raise ReplicaConflict(f"Local record differs: {table}/{match[0]}")
 
     if table == "cek" and after and (before is None or any(
             before.get(k) != after.get(k) for k in ("cek_no","banka","banka_kodu"))):

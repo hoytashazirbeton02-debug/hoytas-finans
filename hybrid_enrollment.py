@@ -5,12 +5,13 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from hybrid_exchange import exchange_once
-from hybrid_identity import TABLES, configure_identity, replica_slot
+from hybrid_identity import TABLES, BASELINE_TABLES, ADDED_TABLES, configure_identity, replica_slot
 from hybrid_start_live import readonly
 
 MAX_BASELINE_BYTES = 32 * 1024 * 1024
 LOCAL_ONLY = ("stok", "stok_hareket", "personel", "maas_odeme")
-BASELINE_HISTORY = (*LOCAL_ONLY, "audit_log")
+LEGACY_HISTORY = (*LOCAL_ONLY, "audit_log")
+BASELINE_HISTORY = (*LOCAL_ONLY, "personel_puantaj", "puantaj_onay", "mastarci_hesap", "audit_log")
 
 
 def read_baseline(source):
@@ -24,7 +25,7 @@ def read_baseline(source):
         if cursor is None or pending:
             raise RuntimeError("Paylaşmadan önce canlı senkronizasyonun tamamlanmasını bekleyin.")
         tables = {}
-        for table in (*TABLES, *BASELINE_HISTORY):
+        for table in (*BASELINE_TABLES, *BASELINE_HISTORY):
             rows = db.execute(f"SELECT * FROM {table} ORDER BY id")
             columns = [column[0] for column in rows.description]
             tables[table] = [dict(zip(columns, row)) for row in rows]
@@ -35,7 +36,7 @@ def read_baseline(source):
 def install_baseline(target, legacy, client, session, connect, relay):
     if legacy.is_file():
         with readonly(legacy) as db:
-            for table in (*TABLES, *LOCAL_ONLY):
+            for table in TABLES:
                 exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
                 if exists and db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                     raise RuntimeError("Bu bilgisayarda yerel işletme kayıtları var. Kayıtlar karşılaştırılmalı.")
@@ -58,7 +59,7 @@ def install_baseline(target, legacy, client, session, connect, relay):
                 quoted = '"' + name.replace('"', '""') + '"'
                 db.execute(f"DROP TRIGGER {quoted}")
             history = baseline.get("history", {})
-            if not isinstance(history, dict) or (history and set(history) != set(BASELINE_HISTORY)):
+            if not isinstance(history, dict) or (history and set(history) not in (set(LEGACY_HISTORY), set(BASELINE_HISTORY))):
                 raise RuntimeError("Başlangıç geçmişi biçimi geçersiz.")
             tables = {**baseline["tables"], **history}
             if "karsi_taraf" in {column[1] for column in db.execute("PRAGMA table_info(banka_hareket)")}:
@@ -75,7 +76,7 @@ def install_baseline(target, legacy, client, session, connect, relay):
                 column[1] == "avans_id" for column in db.execute("PRAGMA table_info(maas_odeme)")
             ):
                 tables["maas_odeme"] = [{"avans_id": None, **row} for row in tables["maas_odeme"]]
-            for table in (*TABLES, *BASELINE_HISTORY):
+            for table in (*BASELINE_TABLES, *BASELINE_HISTORY):
                 if table in BASELINE_HISTORY and table not in history:
                     continue
                 columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
@@ -119,7 +120,7 @@ def restore_enrolled_history(target, client, session, connect):
     history = baseline.get("history")
     if history is None:
         return
-    if not isinstance(history, dict) or set(history) != set(BASELINE_HISTORY):
+    if not isinstance(history, dict) or set(history) not in (set(LEGACY_HISTORY), set(BASELINE_HISTORY)):
         raise RuntimeError("Başlangıç geçmişi biçimi geçersiz.")
     with connect(target) as db:
         db.execute("BEGIN IMMEDIATE")

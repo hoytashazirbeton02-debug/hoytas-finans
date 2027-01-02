@@ -2,7 +2,7 @@
 import json
 from uuid import UUID
 
-from hybrid_identity import MAX_SLOT, TABLES
+from hybrid_identity import MAX_SLOT, BASELINE_TABLES
 
 
 class EnrollmentStore:
@@ -19,7 +19,7 @@ class EnrollmentStore:
 
     def publish(self, token, data):
         cursor, tables = data["cursor"], data["tables"]
-        if type(cursor) is not int or cursor < 0 or set(tables) != set(TABLES):
+        if type(cursor) is not int or cursor < 0 or set(tables) != set(BASELINE_TABLES):
             raise ValueError("Invalid baseline")
         if any(not isinstance(rows, list) for rows in tables.values()):
             raise ValueError("Invalid tables")

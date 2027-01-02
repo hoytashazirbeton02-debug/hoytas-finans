@@ -3,7 +3,9 @@
 
 from collections import defaultdict
 
-from hybrid_identity import TABLES
+from hybrid_identity import TABLES, ADDED_TABLES
+import json
+from uuid import uuid4
 
 
 def install_capture(db, batch_id=None):
@@ -81,3 +83,46 @@ def pending_batches(db, limit=20, *, unsent_only=False):
     for batch_id, *event in rows:
         batches[batch_id].append(tuple(event))
     return list(batches.items())
+
+def seed_extended_tables(db):
+    """Queue one read-only snapshot of previously local-only rows on the primary.
+    Commit the marker and outbox together; never delete or rewrite a business row.
+    """
+    if db.hybrid_slot != 1:
+        return
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hybrid_extended_seed'").fetchone():
+        if db.execute("SELECT 1 FROM hybrid_extended_seed WHERE version=1").fetchone():
+            return
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS hybrid_extended_seed (version INTEGER PRIMARY KEY)")
+        if db.execute("SELECT 1 FROM hybrid_extended_seed WHERE version=1").fetchone():
+            db.commit()
+            return
+        # Capture is installed, but an initial snapshot must not become an undoable
+        # business operation. Insert queue entries directly, with their audit provenance.
+        db.execute("DROP TRIGGER IF EXISTS temp.hybrid_capture")
+        for table in ADDED_TABLES:
+            cursor = db.execute(f"SELECT * FROM {table} ORDER BY id")
+            columns = [item[0] for item in cursor.description]
+            batch = None
+            for index, values in enumerate(cursor.fetchall()):
+                if index % 200 == 0:
+                    batch = uuid4().hex
+                record = dict(zip(columns, values))
+                snapshot = json.dumps(record, ensure_ascii=False, allow_nan=False)
+                audit = db.execute("""INSERT INTO audit_log(actor,table_name,record_id,action,new_values)
+                    VALUES('Başlangıç eşitlemesi',?,?,'INSERT',?)""",
+                    (table,record["id"],snapshot)).lastrowid
+                db.execute("""INSERT INTO hybrid_audit_queue
+                    (event_id,audit_id,table_name,record_id,action,old_values,new_values)
+                    VALUES(?,?,?,?,'INSERT',NULL,?)""",
+                    (uuid4().hex,audit,table,record["id"],snapshot))
+                db.execute("INSERT INTO hybrid_capture_batch VALUES(?,?)",(audit,batch))
+        db.execute("INSERT INTO hybrid_extended_seed VALUES(1)")
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        install_capture(db, db.capture_batch_id)
