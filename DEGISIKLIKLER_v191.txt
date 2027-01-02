@@ -1,0 +1,1 @@
+Personel puantajı: Döküm Al menüsünden ay sonu toplamları ve detaylı döküm; PDF, Excel ve yazdırma. Ay sonu özetinde her personel tek satır, mevcut puantaj hesabı korunur. Excel yazdırma genişliği tek sayfaya sığar. Veritabanı şeması ve kayıtlar değiştirilmedi.

@@ -96,6 +96,48 @@ class PuantajTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT mesai_dakika FROM puantaj_onay").fetchone(), (120,))
 
 
+    def test_monthly_report_rows_and_pdf(self):
+        import hoytas as h
+        from pypdf import PdfReader
+
+        month = date(2026, 12, 1)
+        roster = {i: (f"Örnek Personel {i}", 30000) for i in range(1, 13)}
+        work = ("Çalıştı", "08:00", "18:00", 0, 600, 690, 90, 90)
+        sunday = (PAZAR_CALISMASI, "", "", 0, 0, 0, 0, None)
+        daily = {(i, day): work for i in roster for day in range(1, 32)}
+        for i in roster:
+            for day in (6, 13, 20, 27):
+                daily[i, day] = sunday
+            for day, state in ((2, "İzin"), (3, "Devamsız"), (4, "Tatil")):
+                daily[i, day] = (state, "", "", 0, 0, 0, 0, None)
+        daily[999, 1] = work
+        approved = {1: (30000, "", "", 5400, "150")}
+        rates = {2: "150"}
+        summary = h.puantaj_rapor_satirlari(month, roster, daily, approved, rates)
+        detail = h.puantaj_rapor_satirlari(month, roster, daily, approved, rates, detailed=True)
+        self.assertEqual(len(summary), 13)
+        self.assertEqual(len(detail), 1 + 12 * 31 + 12)
+        self.assertEqual(summary[1][1:], (28, 4, 1, 1, 1, "276 sa", "36 sa", "Onaylı 5.400,00"))
+        self.assertEqual(summary[2][-1], "Taslak 5.400,00")
+        self.assertEqual(summary[3][-1], "Ücret girilmedi")
+        self.assertTrue(any(row[2] == "Pazar çalışması" for row in detail))
+        self.assertEqual(h.puantaj_rapor_satirlari(month, {1: roster[1]}, {}, {}, {})[1][1:],
+                         (0, 0, 0, 0, 0, "0 sa", "0 sa", "0,00"))
+        self.assertEqual(len(h.puantaj_rapor_satirlari(month, {}, daily, approved, rates)), 1)
+        with tempfile.TemporaryDirectory() as folder:
+            compact_path = str(Path(folder) / "summary.pdf")
+            detail_path = str(Path(folder) / "detail.pdf")
+            h.HoytasApp.generate_pdf(None, "Personel Puantajı - Ay Sonu Toplamları - 2026-12",
+                                     compact_path, display_rows=summary)
+            h.HoytasApp.generate_pdf(None, "Personel Puantajı - Detaylı Döküm - 2026-12",
+                                     detail_path, display_rows=detail)
+            compact = PdfReader(compact_path)
+            self.assertEqual(len(compact.pages), 1)
+            self.assertGreater(len(PdfReader(detail_path).pages), 1)
+            text = compact.pages[0].extract_text()
+            self.assertIn("Örnek Personel 12", text)
+            self.assertIn("5.400,00", text)
+
 def verify_desktop():
     from unittest.mock import patch
 
@@ -145,6 +187,32 @@ def verify_desktop():
             cell = next(widget for widget in descendants(window) if isinstance(widget, h.tk.Button)
                         and widget.cget("text") == "Çalıştı")
             assert cell.cget("bg") == "#EDE1FA"
+            reports = []
+            app._preview_then_save_pdf = lambda title, **kw: reports.append((title, kw["rows"]))
+            menu_button = next(widget for widget in descendants(window) if isinstance(widget, h.ttk.Menubutton)
+                               and widget.cget("text") == "Döküm Al")
+            menu = menu_button.nametowidget(menu_button.cget("menu"))
+            for index in (0, 1):
+                sub = menu.nametowidget(menu.entrycget(index, "menu"))
+                sub.invoke(0)
+            assert len(reports) == 2 and len(reports[0][1]) == 2 and len(reports[1][1]) == 3
+            assert "Ay Sonu Toplamları" in reports[0][0]
+            assert "Detaylı Döküm" in reports[1][0]
+            from openpyxl import load_workbook
+            app._export_success = lambda _kind: None
+            with tempfile.TemporaryDirectory() as folder:
+                for index, expected in ((0, 2), (1, 3)):
+                    path = str(Path(folder) / f"report-{index}.xlsx")
+                    with patch.object(h.filedialog, "asksaveasfilename", return_value=path):
+                        menu.nametowidget(menu.entrycget(index, "menu")).invoke(1)
+                    book = load_workbook(path)
+                    try:
+                        assert book.active.max_row == expected
+                        assert book.active.page_setup.fitToWidth == 1
+                        assert book.active.print_title_rows == "$1:$1"
+                    finally:
+                        book.close()
+            assert not errors, errors
     finally:
         app.destroy()
 

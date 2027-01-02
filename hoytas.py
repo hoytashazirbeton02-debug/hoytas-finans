@@ -43,7 +43,7 @@ CARI_STATEMENT_REPORTS = (
     "Faturasız Cari Ekstresi",
 )
 TARGET_SCHEMA_VERSION = 63
-APP_VERSION = 190
+APP_VERSION = 191
 # Veritabanini uygulamanin acildigi konumdan bagimsiz, kalici kullanici klasorunde tut.
 ISOLATED_PROFILE_DIR = os.environ.get("HOYTAS_PROFILE_DIR", "").strip()
 USER_DATA_DIR = ISOLATED_PROFILE_DIR or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HOYTASFinans")
@@ -531,6 +531,59 @@ def puantaj_girilen_saat_ucreti(value):
 def puantaj_girilen_mesai_tutari(saatlik, dakika):
     return (puantaj_girilen_saat_ucreti(saatlik) * dakika / 60).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def puantaj_aylik_toplamlar(rows):
+    """Ekran ve döküm için ortak, kayıtlı ay toplamları."""
+    return (sum(row[0] in ("Çalıştı", PAZAR_CALISMASI) for row in rows),
+            sum(row[0] == "İzin" for row in rows),
+            sum(row[0] == "Devamsız" for row in rows),
+            sum(row[5] for row in rows if row[0] != PAZAR_CALISMASI),
+            sum(row[6] for row in rows if row[0] != PAZAR_CALISMASI),
+            sum(row[0] == PAZAR_CALISMASI for row in rows))
+
+
+def puantaj_rapor_satirlari(first, roster, daily, approved, rates, *, detailed=False):
+    """Seçili ay ve personel kapsamındaki kayıtları salt okunur biçimde özetle."""
+    def minutes(value):
+        hours, remainder = divmod(value, 60)
+        if not remainder:
+            return f"{hours} sa"
+        return f"{hours} sa {remainder} dk" if hours else f"{remainder} dk"
+
+    if detailed:
+        rows = [("Personel", "Tarih", "Durum", "Başlangıç", "Bitiş", "Net", "Fazla mesai")]
+        for (pid, day), row in sorted(daily.items(), key=lambda item: (item[0][1], item[0][0])):
+            if pid in roster:
+                details = ("Pazar çalışması", "", "", "", "") if row[0] == PAZAR_CALISMASI else (
+                    *row[:3], minutes(row[5]), minutes(row[6]))
+                rows.append((roster[pid][0], f"{first.replace(day=day):%d.%m.%Y}", *details))
+    else:
+        rows = [("Personel", "Çalışılan gün (Pazar dahil)", "Pazar çalışması (gün)",
+                 "İzin (gün)", "Devamsızlık (gün)", "Tatil (gün)", "Net çalışma",
+                 "Fazla mesai", "Mesai tutarı (TL)")]
+    for pid, (name, _) in roster.items():
+        entries = [row for (employee, _), row in daily.items() if employee == pid]
+        worked, leave, absent, net, overtime, sundays = puantaj_aylik_toplamlar(entries)
+        holidays = sum(row[0] == "Tatil" for row in entries)
+        known = approved.get(pid)
+        if known:
+            amount = f"Onaylı {invoice_money(known[3])}"
+        elif overtime:
+            try:
+                calculated = puantaj_girilen_mesai_tutari(rates.get(pid, ""), overtime)
+                amount = f"Taslak {invoice_money(calculated)}"
+            except (ValueError, ArithmeticError):
+                amount = "Ücret girilmedi"
+        else:
+            amount = "0,00"
+        if detailed:
+            rows.append((name, "Aylık toplam", f"{worked} çalışma / {leave} izin / {sundays} Pazar çalışması",
+                         f"{absent} devamsız / {holidays} tatil", amount + " TL" if amount != "Ücret girilmedi" else amount,
+                         minutes(net), minutes(overtime)))
+        else:
+            rows.append((name, worked, sundays, leave, absent, holidays, minutes(net), minutes(overtime), amount))
+    return rows
 
 
 def save_puantaj_approval(db, personel_id, first, divisor="", factor="", *, hourly=None, revoke=False):
@@ -5742,10 +5795,7 @@ class HoytasApp(tk.Tk):
             return first.strftime("%Y-%m")
 
         def totals(pid):
-            rows = [row for (employee, _), row in daily.items() if employee == pid]
-            return (sum(row[0] in ("Çalıştı", PAZAR_CALISMASI) for row in rows), sum(row[0] == "İzin" for row in rows),
-                    sum(row[0] == "Devamsız" for row in rows), sum(row[5] for row in rows if row[0] != PAZAR_CALISMASI),
-                    sum(row[6] for row in rows if row[0] != PAZAR_CALISMASI), sum(row[0] == PAZAR_CALISMASI for row in rows))
+            return puantaj_aylik_toplamlar([row for (employee, _), row in daily.items() if employee == pid])
 
         def show_summary(*_):
             if not selected:
@@ -6013,27 +6063,13 @@ class HoytasApp(tk.Tk):
             except (ValueError, ArithmeticError, sqlite3.Error) as error:
                 messagebox.showerror("Mesai onayı tamamlanamadı", str(error), parent=win)
 
-        def report(kind):
-            rows = [("Personel", "Tarih", "Durum", "Başlangıç", "Bitiş", "Net", "Fazla mesai")]
-            for (pid, day), row in sorted(daily.items(), key=lambda item: (item[0][1], item[0][0])):
-                if pid in roster:
-                    details = ("Çalıştı", "", "", "", "") if row[0] == PAZAR_CALISMASI else (
-                        *row[:3], minutes(row[5]), minutes(row[6]))
-                    rows.append((roster[pid][0], f"{first.replace(day=day):%d.%m.%Y}", *details))
-            for pid, (name, salary) in roster.items():
-                worked, leave, absent, net, overtime, sundays = totals(pid)
-                known = approved.get(pid)
-                if known:
-                    amount = f"Onaylı {known[3]:.2f} TL"
-                else:
-                    try:
-                        hourly = rate.get() if selected and selected[0] == pid else draft_rates.get(pid, "")
-                        amount = f"Taslak {puantaj_girilen_mesai_tutari(hourly, overtime):.2f} TL" if overtime else ""
-                    except (ValueError, ArithmeticError):
-                        amount = ""
-                rows.append((name, "Aylık toplam", f"{worked} çalışma / {leave} izin / {sundays} Pazar çalışması", f"{absent} devamsız",
-                             amount, minutes(net), minutes(overtime)))
-            title = f"Personel Puantajı {month_key()}"
+        def report(kind, detailed=False):
+            rates = dict(draft_rates)
+            if selected:
+                rates[selected[0]] = rate.get()
+            rows = puantaj_rapor_satirlari(first, roster, daily, approved, rates, detailed=detailed)
+            mode = "Detaylı Döküm" if detailed else "Ay Sonu Toplamları"
+            title = f"Personel Puantajı - {mode} - {month_key()}"
             try:
                 if kind == "Yazdır":
                     self._print_report_rows(title, rows)
@@ -6041,30 +6077,58 @@ class HoytasApp(tk.Tk):
                     self._preview_then_save_pdf(title, rows=rows)
                 else:
                     from openpyxl import Workbook
+                    from openpyxl.styles import Alignment, Font, PatternFill
+                    from openpyxl.utils import get_column_letter
                     path = filedialog.asksaveasfilename(parent=win, defaultextension=".xlsx",
                                                         filetypes=[("Excel", "*.xlsx")],
-                                                        initialfile=f"HOYTAS_Puantaj_{month_key()}.xlsx")
+                                                        initialfile=f"HOYTAS_Puantaj_{'Detay' if detailed else 'Ay_Sonu'}_{month_key()}.xlsx")
                     if path:
                         book = Workbook()
                         sheet = book.active
-                        sheet.title = "Puantaj"
+                        sheet.title = "Detaylı Puantaj" if detailed else "Ay Sonu Toplamları"
                         sheet.freeze_panes = "B2"
                         for values in rows:
                             sheet.append(values)
                             for cell in sheet[sheet.max_row]:
                                 if cell.data_type == "f":
                                     cell.data_type = "s"
-                        for column in "ABCDEFG":
-                            sheet.column_dimensions[column].width = 24
+                                cell.alignment = Alignment(vertical="center", wrap_text=True)
+                                if sheet.max_row == 1:
+                                    cell.font = Font(bold=True, color="FFFFFF")
+                                    cell.fill = PatternFill("solid", fgColor="174D30")
+                        widths = (28, 18, 34, 25, 25, 15, 18) if detailed else (28, 18, 18, 13, 18, 13, 17, 17, 23)
+                        for column, width in enumerate(widths, 1):
+                            sheet.column_dimensions[get_column_letter(column)].width = width
+                        sheet.row_dimensions[1].height = 32
+                        if detailed:
+                            for idx, values in enumerate(rows[1:], 2):
+                                if values[1] == "Aylık toplam":
+                                    sheet.row_dimensions[idx].height = 42
+                        sheet.print_title_rows = "1:1"
+                        sheet.oddHeader.center.text = title
+                        sheet.page_setup.orientation = "landscape"
+                        sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+                        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+                        sheet.page_setup.fitToWidth = 1
+                        sheet.page_setup.fitToHeight = 0
                         book.save(path)
+                        book.close()
+                        self._export_success("Excel")
             except (OSError, ValueError, RuntimeError, ImportError) as error:
                 messagebox.showerror("Puantaj raporu oluşturulamadı", str(error), parent=win)
 
         for label, command in (("Önceki Ay", lambda: move_month(-1)), ("Sonraki Ay", lambda: move_month(1)),
                                ("Yenile", refresh)):
             ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(8, 0))
-        for kind in ("Yazdır", "PDF", "Excel"):
-            ttk.Button(toolbar, text=kind, command=lambda output=kind: report(output)).pack(side="right", padx=3)
+        report_button = ttk.Menubutton(toolbar, text="Döküm Al")
+        report_menu = tk.Menu(report_button, tearoff=False)
+        for label, detailed in (("Ay Sonu Toplamları", False), ("Detaylı Döküm", True)):
+            submenu = tk.Menu(report_menu, tearoff=False)
+            for kind in ("PDF", "Excel", "Yazdır"):
+                submenu.add_command(label=kind, command=lambda output=kind, detail=detailed: report(output, detail))
+            report_menu.add_cascade(label=label, menu=submenu)
+        report_button.configure(menu=report_menu)
+        report_button.pack(side="right", padx=3)
         ttk.Button(navigation, text="‹ Önceki Hafta", command=lambda: move_week(-1)).pack(side="left")
         ttk.Button(navigation, text="Sonraki Hafta ›", command=lambda: move_week(1)).pack(side="right")
         ttk.Label(navigation, textvariable=period_label, font=("Segoe UI", 12, "bold")).pack()
@@ -8674,6 +8738,10 @@ class HoytasApp(tk.Tk):
             width_ratios=[2.5,0.75,1.25,1.25]
         if report_type.startswith("Tedarikçi Ekstresi - "):
             width_ratios = [1.0, 0.8, 1.3, 3.0, 1.2, 1.0, 1.0, 1.35]
+        if report_type.startswith("Personel Puantajı - Ay Sonu Toplamları"):
+            width_ratios = [2.2, 1.12, 1.12, 0.85, 1.1, 0.8, 1.0, 1.0, 1.5]
+        elif report_type.startswith("Personel Puantajı - Detaylı Döküm"):
+            width_ratios = [1.65, 1.1, 2.5, 1.7, 1.5, 1.0, 1.0]
         col_count = max(1, max(len(r) for r in wrapped_rows))
         if not width_ratios or len(width_ratios) != col_count:
             # Printed filtered lists derive widths from visible headings, not equal columns.
