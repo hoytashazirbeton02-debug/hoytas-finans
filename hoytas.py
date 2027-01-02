@@ -26,6 +26,8 @@ import queue
 import time
 from xml.sax.saxutils import escape
 
+import hybrid_management as management
+
 from hybrid_branding import set_brand_logo, set_app_window_icon, set_app_identity
 from edm_import import STATUS as EDM_STATUS, parse_pdf as parse_edm_pdf, choices as edm_choices, archive as archive_edm, original_pdf as original_edm_pdf
 from invoice_matching import (GIB_TEBLIG, WITHHOLDING_LABELS, cents, concrete_invoice_lines, invoice_quote,
@@ -61,7 +63,7 @@ LIVE_UPDATE_FILES = {"Windows_Canli_Baslat.cmd", "hybrid_start_live.py", "hybrid
                      "hybrid_http_relay.py", "hybrid_exchange.py", "hybrid_inbound.py",
                      "hybrid_identity.py", "hybrid_audit_bridge.py", "HOYTAS.pyw",
                      "hybrid_membership_client.py", "hybrid_desktop_membership.py", "hybrid_enrollment.py",
-                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py", "hybrid_invoice_form.py", "hybrid_report_style.py", "hybrid_cari_form.py", "login_memory.py"}
+                     "hybrid_offline_login.py", "hybrid_replay_recovery.py", "hybrid_auto_update.py", "hybrid_windows_icon.py", "hybrid_debt_report_layout.py", "hybrid_transaction_forms.py", "hybrid_window_layout.py", "edm_import.py", "hybrid_invoice_form.py", "hybrid_report_style.py", "hybrid_cari_form.py", "login_memory.py", "hybrid_management.py"}
 DEFAULT_GITHUB_REPO = "hoytashazirbeton02-debug/hoytas-finans"
 # pythonw.exe kullanıldığında konsol olmadığı için beklenmeyen hataları kalıcı loga yaz.
 if sys.stderr is None:
@@ -3252,6 +3254,7 @@ class HoytasApp(tk.Tk):
         actions.pack(fill="x", pady=(8, 4))
         for label, command in (
             ("Beton Satışı Gir", self.add_beton),
+            ("Toplu Fiyatlandırma", self.open_bulk_pricing),
             ("Tahsilat Gir", self._dashboard_collect_payment),
             ("Cari Bul", self._shortcut_cari_search),
             ("Borç Dökümü", lambda: self._open_module(self.debt_report_tab)),
@@ -3261,13 +3264,13 @@ class HoytasApp(tk.Tk):
         if os.name == "nt":
             report_actions.append(("Genel Bakışı Yazdır", self._print_dashboard))
         self._action_menu(actions, "Dökümler", report_actions).pack(side="left")
-        self.dashboard_dates = ("0001-01-01", "9999-12-31")
-        self.dashboard_period = tk.StringVar(value="Tüm zamanlar")
+        self.dashboard_dates = (date.today().replace(day=1).isoformat(),date.today().replace(day=monthrange(date.today().year,date.today().month)[1]).isoformat())
+        self.dashboard_period = tk.StringVar(value="Bu Ay")
         filters = ttk.Frame(self.dashboard)
         filters.pack(fill="x", pady=(8, 4))
         self._action_menu(filters, "Gelir / Gider Dönemi", [
             (label, lambda period=label: self._set_dashboard_period(period))
-            for label in ("Bugün", "Bu Ay", "Tarih Aralığı", "Tüm zamanlar")
+            for label in ("Bugün", "Bu Ay", "Bu Yıl", "Geçen Yıl", "Tarih Aralığı", "Tüm zamanlar")
         ]).pack(side="left")
         ttk.Label(filters, textvariable=self.dashboard_period).pack(side="left", padx=8)
         self.metrics = ttk.Frame(self.dashboard)
@@ -3276,14 +3279,16 @@ class HoytasApp(tk.Tk):
         for column in range(3):
             self.metrics.columnconfigure(column, weight=1)
         for index, (key, label) in enumerate([
-            ("bugun_m3", "Bugünkü beton"), ("gelir", "Dönem geliri"), ("gider", "Dönem gideri"),
-            ("cek", "Bekleyen çek"), ("stok", "Stok kalemi"), ("acik_borc", "Açık cari borcu"),
+            ("bugun_m3", "Bugünkü beton"), ("ay_m3", "Bu ay beton"), ("acik_borc", "Müşterilerden alacak"),
+            ("cek", "Alınan bekleyen çek"), ("verilen_cek", "Verilen bekleyen çek"), ("stok", "Stok kalemi"),
+            ("nakit", "Kasa net hareketi"), ("banka", "Banka net hareketi"), ("nakit_tahsil", "Dönem nakit tahsilat"),
+            ("banka_tahsil", "Dönem banka tahsilat"), ("gelir", "Dönem gelir kaydı"), ("gider", "Dönem gider kaydı"),
         ]):
-            card = ttk.LabelFrame(self.metrics, text=label, padding=(14,16), style="Metric.TLabelframe")
-            card.grid(row=index // 3, column=index % 3, sticky="nsew", padx=(0, 10), pady=7)
+            card = ttk.LabelFrame(self.metrics, text=label, padding=(10,5), style="Metric.TLabelframe")
+            card.grid(row=index // 3, column=index % 3, sticky="nsew", padx=(0, 10), pady=3)
             value_colors={"gelir":"#216438","gider":"#9B1C1C","acik_borc":"#8B2020","cek":"#315C80"}
             val = ttk.Label(card, text="—", style="Metric.TLabel", foreground=value_colors.get(key,"#174D30"))
-            val.pack(anchor="w",pady=(4,8))
+            val.pack(anchor="w",pady=(2,3))
             self.metric_labels[key] = val
         attention = ttk.Frame(self.dashboard)
         attention.pack(fill="x", pady=(10, 4))
@@ -3292,11 +3297,20 @@ class HoytasApp(tk.Tk):
             button = ttk.Button(attention, text=kind, command=lambda name=kind: self._show_dashboard_attention(name))
             button.pack(side="left", padx=(0, 6))
             self.dashboard_attention[kind] = button
+        self.reminder_button=ttk.Button(attention,text="Tahsilat Hatırlatmaları",command=lambda: management.show_reminders(self,sys.modules[__name__]))
+        self.reminder_button.pack(side="left",padx=(0,6))
+        ttk.Button(attention,text="Aylık Gelir / Gider Grafiği",command=self.show_monthly_management).pack(side="left",padx=(0,6))
         self.debt_alert_label = ttk.Label(self.dashboard, font=("Segoe UI", 10))
         self.debt_alert_label.configure(style="CariSummary.TLabel",padding=(12,8))
         self.debt_alert_label.pack(fill="x", pady=(8, 4))
         self.dashboard.bind("<Configure>", lambda event: self.debt_alert_label.configure(
             wraplength=max(event.width - 36, 1)))
+
+    def show_monthly_management(self):
+        management.show_monthly(self,sys.modules[__name__])
+
+    def open_bulk_pricing(self, cari_context=None):
+        management.show_pricing(self, sys.modules[__name__], cari_context)
 
     def _dashboard_collect_payment(self):
         with connect() as db:
@@ -3344,6 +3358,7 @@ class HoytasApp(tk.Tk):
                     for section, due, customer, number, direction, amount in records]
             target = None
         if target is not None:
+            ttk.Button(frame,text="Toplu Fiyatlandırma",command=lambda: (win.destroy(),self.open_bulk_pricing())).pack(anchor="w",pady=4)
             ttk.Button(frame, text="Beton Satışlarını Aç",
                        command=lambda: (self._open_module(target), win.destroy())).pack(anchor="w", pady=4)
         else:
@@ -3696,6 +3711,7 @@ class HoytasApp(tk.Tk):
         with connect() as payment_db:
             payment_details = customer_payment_details(payment_db, cari_id)
             cheque_details = {r[0]: cheque_detail_for_movement(payment_db, cari_id, r[2], r[4], r[5], r[6]) for r in moves}
+            last_receipt = payment_db.execute("SELECT MAX(tarih) FROM hareket WHERE cari_id=? AND tur='Alacak' AND kategori IN ('Tahsilat','Satış') AND odeme_yontemi IN ('Nakit','Banka Havalesi / EFT','Banka','Havale','EFT')",(cari_id,)).fetchone()[0]
             invoice_numbers = dict(payment_db.execute("SELECT id,belge_no FROM fatura WHERE cari_id=?", (cari_id,)).fetchall())
         last_activity = max((row[1] for row in (*moves, *sales)), default="")
         metrics = [
@@ -3727,8 +3743,9 @@ class HoytasApp(tk.Tk):
         if sales or last_activity:
             ttk.Label(top,text=f"Toplam beton: {format_m3(total_m3)} m³   |   Son hareket: {display_date(last_activity) if last_activity else '—'}",
                       style="Statement.TLabel",padding=(2,2)).pack(anchor="w")
+        ttk.Label(top,text=f"Son nakit / banka tahsilatı: {display_date(last_receipt) if last_receipt else '—'}",style="Statement.TLabel").pack(anchor="w")
         payment_labels = customer_payment_lines(payment_details)
-        if open_invoice:
+        if open_invoice or unbilled_count:
             ttk.Label(top, text=(f"Faturalı kalan: {invoice_money(open_invoice / 100)} TL   |   "
                   f"Faturaya bağlanmamış: {unbilled_count} satış · {invoice_money(unbilled_amount / 100)} TL"),
                   style="CariSummary.TLabel", padding=(10, 4)).pack(fill="x", pady=(3, 0))
@@ -3924,6 +3941,7 @@ class HoytasApp(tk.Tk):
             site_picker.pack(side="left", padx=5)
         ttk.Button(toolbar, text="Yeni Beton Satışı",
                    command=lambda: refresh_card(self.add_beton, 1)).pack(side="left", padx=4)
+        ttk.Button(toolbar,text="Toplu Fiyatlandırma",command=lambda: self.open_bulk_pricing(cari_context)).pack(side="left",padx=4)
 
         def visible_sales():
             return [st.item(item, "values") for item in st.get_children()]
@@ -4070,6 +4088,9 @@ class HoytasApp(tk.Tk):
         st.bind("<Double-1>", edit_sale)
 
         self._action_menu(header_tools, "Cari İşlemleri", [
+            ("Tahsilat Takibi / Özel Fiyatlar",lambda: management.edit_tracking(self,sys.modules[__name__],cari_context)),
+            ("Mutabakat Belgesi",lambda: management.reconciliation(self,sys.modules[__name__],cari_context)),
+            ("WhatsApp için Özet Kopyala",lambda: management.copy_summary(self,sys.modules[__name__],cari_context)),
             ("Çek Girişi",lambda: refresh_card(lambda ctx:self.open_cheque_bordro("Alınan",ctx),2)),
             ("Cari Hareket Ekle",lambda: refresh_card(self.add_hareket,0)),
         ]).pack(side="left",padx=3)
@@ -5456,6 +5477,7 @@ class HoytasApp(tk.Tk):
         row=ttk.Frame(self.cek_tab); row.pack(fill="x",pady=8)
         ttk.Button(row,text="Seçili Çeki Düzenle",command=lambda:self.edit_selected(self.cek_tree,"cek")).pack(side="left")
         ttk.Button(row,text="Çek İşlemi",command=self.cheque_status_action).pack(side="left",padx=8)
+        self._action_menu(row,"Çek Takibi",[("Vade Takvimi",lambda:management.cheque_calendar(self,sys.modules[__name__])),("Çek Geçmişi",lambda:management.cheque_history(self,sys.modules[__name__]))]).pack(side="left",padx=5)
         ttk.Button(row,text="Alınan Çekler PDF",command=lambda:self.export_pdf_report("Alınan Çekler Dökümü")).pack(side="left",padx=(8,0))
         ttk.Button(row,text="Verilen Çekler PDF",command=lambda:self.export_pdf_report("Verilen Çekler Dökümü")).pack(side="left",padx=(8,0))
         ttk.Button(row, text="Seçili Çeki Sil", command=lambda: self.delete_selected(self.cek_tree,"cek")).pack(side="right")
@@ -5465,7 +5487,7 @@ class HoytasApp(tk.Tk):
         return show_bordro(self,sys.modules[__name__],direction,cari_context)
 
     def cheque_status_action(self):
-        from hybrid_cheque_bordro import allowed_actions, is_bordro, transition
+        from hybrid_cheque_bordro import allowed_actions, is_bordro, transition, verify_legacy_bordro
         selected=self.cek_tree.selection()
         if not selected:
             return messagebox.showinfo("Çek seçin","Önce bir çek seçin.",parent=self)
@@ -5473,8 +5495,19 @@ class HoytasApp(tk.Tk):
         with connect() as db:
             row=db.execute("SELECT yon,durum,notlar FROM cek WHERE id=?",(rid,)).fetchone()
             names=[f"{i} - {n}" for i,n in db.execute("SELECT id,unvan FROM cari WHERE COALESCE(arsivli,0)=0 ORDER BY unvan")]
-        if not row or not is_bordro(row[2]):
-            return messagebox.showinfo("Eski çek kaydı","Bu çek eski sistemden geliyor. Cari bağlantısı doğrulanmadan otomatik işlem yapılmaz.",parent=self)
+        if not row:
+            return messagebox.showinfo("Çek bulunamadı","Listeyi yenileyin.",parent=self)
+        if not is_bordro(row[2]):
+            if not messagebox.askyesno("Eski çek bağlantısı","Cari bağlantısı doğrulanabiliyorsa çek yeni işlem sistemine bağlanır. Tutarlar değişmez. Devam edilsin mi?",parent=self):
+                return
+            try:
+                with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    verify_legacy_bordro(db,rid)
+                    row=db.execute("SELECT yon,durum,notlar FROM cek WHERE id=?",(rid,)).fetchone()
+            except (ValueError,sqlite3.Error) as error:
+                return messagebox.showwarning("Çek bağlantısı doğrulanamadı",str(error),parent=self)
+            self._refresh_selected_module()
         options=allowed_actions(row[0],row[1])
         if not options:
             return messagebox.showinfo("Tamamlanmış çek","Bu çekin işlemi tamamlandı.",parent=self)
@@ -6179,6 +6212,7 @@ class HoytasApp(tk.Tk):
         bar = ttk.Frame(self.beton_tab); bar.pack(fill="x")
         ttk.Label(bar, text="Beton Satış ve Metreküp Takibi", font=("Segoe UI", 16, "bold")).pack(side="left")
         ttk.Button(bar, text="Yeni Beton Satışı", command=self.add_beton).pack(side="right")
+        ttk.Button(bar, text="Toplu Fiyatlandırma", command=self.open_bulk_pricing).pack(side="right",padx=6)
         self.beton_tree = self._tree(self.beton_tab, ("id","tarih","cari","cinsi","m3","fiyat","pompa","nakliye","toplam","durum","aciklama"),
             ("ID","Tarih","Müşteri","Beton Cinsi","Miktar (m³)","Birim Fiyat (TL)","Pompa Ücreti (TL)","Nakliye (TL)","Toplam (TL)","Ödeme Durumu","Açıklama"),
             (45,100,190,100,95,125,125,110,120,125,200))
@@ -7987,6 +8021,9 @@ class HoytasApp(tk.Tk):
         elif period == "Bu Ay":
             start = today.replace(day=1).isoformat()
             end = today.replace(day=monthrange(today.year, today.month)[1]).isoformat()
+        elif period in ("Bu Yıl", "Geçen Yıl"):
+            year = today.year - (period == "Geçen Yıl")
+            start, end = date(year,1,1).isoformat(), date(year,12,31).isoformat()
         else:
             start, end = "0001-01-01", "9999-12-31"
         self.dashboard_dates = (start, end)
@@ -8006,21 +8043,24 @@ class HoytasApp(tk.Tk):
                 COALESCE(SUM(CASE WHEN tur='Gider' THEN tutar END),0)
                 FROM hareket WHERE tarih BETWEEN ? AND ? AND tur IN ('Gelir','Gider')""",
                 self.dashboard_dates).fetchone()
-            cek = c.execute("SELECT COALESCE(SUM(tutar),0) FROM cek WHERE durum IN ('Bekliyor','Portföyde','Tahsilde')").fetchone()[0]
+            overview = management.summary(c, today, *self.dashboard_dates)
+            reminder_count=len(management.reminders(c,today))
             stok = c.execute("SELECT COUNT(*) FROM stok").fetchone()[0]
-            debt_rows = c.execute("SELECT cari_id,bakiye,toplam_alacak FROM cari_bakiye WHERE bakiye>0.005").fetchall()
-            acik_borc = sum(safe_float(r[1]) for r in debt_rows)
-            odemesiz = sum(1 for r in debt_rows if safe_float(r[2]) <= 0)
+            debt_rows = list(debt_list_rows(c))
+            odemesiz = sum(1 for r in debt_rows if r[4]>0.005 and safe_float(r[3])<=0)
+        self.reminder_button.configure(text=f"Tahsilat Hatırlatmaları ({reminder_count})")
         self.metric_labels["bugun_m3"].config(text=format_m3(today_m3).translate(str.maketrans(",.", ".,")) + " m³")
         self.dashboard_attention["Vade Takibi"].configure(text=f"Vade Takibi ({len(due)})")
         self.dashboard_attention["Fiyat Bekleyen Beton"].configure(text=f"Fiyat Bekleyen Beton ({len(pending)})")
         self.metric_labels["gelir"].config(text=f"{invoice_money(gelir)} TL")
         self.metric_labels["gider"].config(text=f"{invoice_money(gider)} TL")
-        self.metric_labels["cek"].config(text=f"{invoice_money(cek)} TL")
+        for key,field in (("cek","received"),("verilen_cek","issued"),("nakit","cash"),("banka","bank"),("nakit_tahsil","cash_receipt"),("banka_tahsil","bank_receipt")):
+            self.metric_labels[key].config(text=f"{invoice_money(overview[field])} TL")
+        self.metric_labels["ay_m3"].config(text=format_m3(overview["month_m3"]).translate(str.maketrans(",.", ".,")) + " m³")
         self.metric_labels["stok"].config(text=str(stok))
-        self.metric_labels["acik_borc"].config(text=f"{invoice_money(acik_borc)} TL")
+        self.metric_labels["acik_borc"].config(text=f"{invoice_money(overview['debt'])} TL")
         if hasattr(self, "debt_alert_label"):
-            self.debt_alert_label.config(text=f"{len(debt_rows)} açık borçlu cari · {odemesiz} ödeme / mahsup kaydı olmayan cari")
+            self.debt_alert_label.config(text=f"{overview['debtor_count']} açık borçlu cari · {odemesiz} ödeme / mahsup kaydı olmayan cari")
 
     def _refresh_selected_module(self):
         page = self.tabs.select()

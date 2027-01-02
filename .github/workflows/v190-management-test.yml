@@ -1,0 +1,37 @@
+name: HOYTAS v190 Management Candidate
+on:
+  push:
+    branches: [draft-v190-management]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pillow
+      - name: Management, cheque and workspace tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python -m unittest -v test_v190_management test_v187_cheque_bordro test_v189_workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Accounting, reports and offline replica regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($test in @('test_v129_concrete.py','test_v137_integrity.py','test_v158_debt_report.py','test_v179_debt_scope.py','test_v180_sidebar.py','test_v182_statement_design.py','test_v183_statement_exports.py','test_hybrid_desktop_capture.py')) {
+            $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+            python $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $env:HOYTAS_HYBRID_CAPTURE = '1'
+          $env:HOYTAS_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          python test_offline_continuity.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

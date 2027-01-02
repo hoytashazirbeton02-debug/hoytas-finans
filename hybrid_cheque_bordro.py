@@ -220,3 +220,34 @@ def show_bordro(app,h,direction,cari_context=None):
     win.bind("<Escape>",lambda e:win.destroy())
     app.wait_window(win)
     if previous and previous.winfo_exists(): previous.grab_set()
+
+
+def verify_legacy_bordro(db, rid):
+    """Opt-in conversion of a standalone pending cheque with an exact ledger link.
+    No amounts or historic payment rows are recreated. Ambiguous receipts are refused.
+    """
+    row=db.execute("SELECT yon,cari_id,cek_no,banka,tutar,durum,notlar FROM cek WHERE id=?",(rid,)).fetchone()
+    if not row:raise ValueError("Çek bulunamadı.")
+    direction,customer,number,bank,amount,state,notes=row
+    if is_bordro(notes):return
+    if not customer or direction not in ("Alınan","Verilen") or state not in ("Bekliyor","Portföyde","Tahsilde"):
+        raise ValueError("Yalnızca bekleyen ve cariye bağlı çek doğrulanabilir.")
+    marker=f" [ÇEK:{rid}]"
+    if db.execute("SELECT 1 FROM banka_hareket WHERE substr(aciklama,-?)=?",(len(marker),marker)).fetchone():
+        raise ValueError("Çekin banka hareketi zaten var.")
+    kind="Alacak" if direction=="Alınan" else "Borç"
+    description=f"{direction} çek #{number or ''} - {bank or ''}"
+    candidates=db.execute("""SELECT id,cari_id,tur,tutar,aciklama FROM hareket
+        WHERE kategori='Çek' AND odeme_yontemi='Çek'
+        AND (substr(aciklama,-?)=? OR (cari_id=? AND aciklama=?))""",
+        (len(marker),marker,customer,description)).fetchall()
+    if len(candidates)!=1 or candidates[0][1:4]!=(customer,kind,amount):
+        raise ValueError("Tek ve kesin bir cari çek hareketi bulunamadı. Otomatik bağlantı kurulmadı.")
+    movement_id,_,_,_,old_description=candidates[0]
+    if not old_description.endswith(marker):
+        same=db.execute("""SELECT COUNT(*) FROM cek WHERE yon=? AND cari_id=?
+            AND COALESCE(cek_no,'')=? AND COALESCE(banka,'')=? AND tutar=?""",
+            (direction,customer,number or "",bank or "",amount)).fetchone()[0]
+        if same!=1:raise ValueError("Çek bağlantısı birden fazla kayda uyuyor.")
+        db.execute("UPDATE hareket SET aciklama=? WHERE id=?",(old_description+marker,movement_id))
+    db.execute("UPDATE cek SET notlar=? WHERE id=?",(f"Bordro {uuid.uuid4().hex[:12]} / Borç · {notes or ''}",rid))
