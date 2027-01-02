@@ -1,4 +1,4 @@
-HOYTAŞ v190 — yönetim ve toplu fiyatlandırma adayı (canlı yayın değil)
+HOYTAŞ v190 — yönetim ve toplu fiyatlandırma güncellemesi
 - Cari bazlı, her satış için ayrı fiyat; fiyat girilmeyen satırlar ve daha önce girilen fiyatlar korunur.
 - Doğrulanmış cari satış bağlantıları, tek işlem ve hibrit çakışma testi.
 - Güncel yönetim göstergeleri; alınan/verilen bekleyen çekler, kasa/banka net hareketleri, dönem nakit/banka tahsilatları, bu ay beton miktarı ve yıllık filtreler.
@@ -6,4 +6,4 @@ HOYTAŞ v190 — yönetim ve toplu fiyatlandırma adayı (canlı yayın değil)
 - Çek vade takvimi, kayıt geçmişi ve tekil cari hareketi doğrulanabilen eski bağımsız çeklerin kontrollü bağlantısı.
 - Şema 63 ve eski kayıtlar korunur. Özel fiyat ve hatırlatma mevcut eşitlenen cari notlar alanında tutulur.
 - Belirsiz eski fişler, satış veya fatura tahsilatı bağları otomatik dönüştürülmez. Çek görsellerinin iki bilgisayarda saklanması ayrıca tasarlanacaktır.
-- Bu aday için canlı manifest ve yayın sürümü değiştirilmedi.
+- Canlı yayına geçiş yalnızca Windows, PostgreSQL ve paket bütünlüğü kontrolleri başarıyla tamamlanınca yapılır.
