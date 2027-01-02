@@ -4,7 +4,7 @@ from hybrid_inbound import apply_batch, ReplicaConflict
 from hybrid_replay_recovery import recover_replayed_prefix
 
 
-def exchange_once(connect, relay, limit=20):
+def exchange_once(connect, relay, limit=20, *, legacy_baseline=None):
     """Apply inbound changes in order, then publish committed pending batches.
 
     The relay returns ordered (sequence, batch ID, events) triples from pull()
@@ -36,11 +36,19 @@ def exchange_once(connect, relay, limit=20):
             try:
                 apply_batch(connect, batch_id, events, actor=actor or "Uzak kullanıcı (bilinmiyor)")
             except ReplicaConflict:
-                recovered = recover_replayed_prefix(connect, relay, cursor)
-                if recovered:
-                    # Re-enter the exchange from the proven cursor on the next tick.
-                    return received + recovered, 0
-                raise
+                history = legacy_baseline(sequence) if legacy_baseline is not None else None
+                if history is not None:
+                    try:
+                        apply_batch(connect, batch_id, events, actor=actor or "Uzak kullanıcı (bilinmiyor)",
+                                    seed_history=history)
+                    except ReplicaConflict:
+                        history = None
+                if history is None:
+                    recovered = recover_replayed_prefix(connect, relay, cursor)
+                    if recovered:
+                        # Re-enter the exchange from the proven cursor on the next tick.
+                        return received + recovered, 0
+                    raise
         with connect() as db:
             if own_batch is not None:
                 db.execute("INSERT OR IGNORE INTO hybrid_sent_batch VALUES (?)", (batch_id,))

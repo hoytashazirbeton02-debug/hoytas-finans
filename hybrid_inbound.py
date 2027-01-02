@@ -3,7 +3,7 @@ import hashlib
 import json
 
 
-from hybrid_identity import TABLES, ADDED_TABLES
+from hybrid_identity import TABLES, ADDED_TABLES, BLOCK, replica_slot
 
 TRACKED_TABLES = frozenset(TABLES)
 
@@ -12,7 +12,7 @@ class ReplicaConflict(RuntimeError):
     """The recipient has a different state for a row in the batch."""
 
 
-def apply_batch(connect, batch_id, events, *, actor=None):
+def apply_batch(connect, batch_id, events, *, actor=None, seed_history=None):
     """Accept a full batch or roll it back, preserving local edits on conflict."""
     if not isinstance(batch_id, str) or not batch_id or not events:
         raise ValueError("Batch ID and events required")
@@ -35,13 +35,77 @@ def apply_batch(connect, batch_id, events, *, actor=None):
         db.execute("DROP TRIGGER IF EXISTS temp.hoytas_operation_capture")
         if actor is not None:
             db.create_function("hoytas_actor", 0, lambda: actor)
+        seed = _verified_legacy_seed(db, events, seed_history) if seed_history is not None else False
         for _, table, record_id, action, old_values, new_values in events:
-            _apply_event(db, table, record_id, action, old_values, new_values)
+            _apply_event(db, table, record_id, action, old_values, new_values,
+                         seed_batch=batch_id if seed else None)
         db.execute("INSERT INTO hybrid_received_batch VALUES (?,?)", (batch_id, digest))
     return "applied"
 
 
-def _apply_event(db, table, record_id, action, old_values, new_values):
+def _verified_legacy_seed(db, events, history):
+    """Only admin-published, unchanged, legacy initial snapshots may reconcile.
+    Never resolve ordinary updates or pending edits by replacing local rows.
+    """
+    if replica_slot(db) in (None, 1) or not isinstance(history, dict):
+        return False
+    tables = {event[1] for event in events}
+    if len(tables) != 1:
+        return False
+    table = next(iter(tables))
+    if table not in ("personel", "maas_odeme", "personel_puantaj"):
+        return False
+    records = history.get(table)
+    if not isinstance(records, list):
+        return False
+    reference = {row["id"]: row for row in records}
+    for _, _, record_id, action, old, new in events:
+        if (type(record_id) is not int or not 0 < record_id < BLOCK
+                or action != "INSERT" or old is not None
+                or record_id not in reference or json.loads(new) != reference[record_id]):
+            return False
+    # Any outstanding local edit in these linked tables requires manual review.
+    if db.execute("""SELECT 1 FROM hybrid_audit_queue q
+        JOIN hybrid_capture_batch b ON b.audit_id=q.audit_id
+        WHERE q.table_name IN ('personel','maas_odeme','personel_puantaj','puantaj_onay')
+        AND NOT EXISTS (SELECT 1 FROM hybrid_sent_batch s WHERE s.batch_id=b.batch_id)
+        LIMIT 1""").fetchone():
+        return False
+    return True
+
+
+def _reconcile_legacy_row(db, batch_id, table, record_id, current, after, columns):
+    if current is None or after is None:
+        return False
+    # Do not attach another person's financial history to a reused local ID.
+    if table == "personel":
+        def normalized(name):
+            return " ".join(str(name or "").casefold().replace("i\u0307", "i").replace("ı", "i").split())
+        if not normalized(current["ad"]) or normalized(current["ad"]) != normalized(after["ad"]):
+            return False
+        if any(normalized(name) == normalized(after["ad"]) for (name,) in
+               db.execute("SELECT ad FROM personel WHERE id<>?", (record_id,))):
+            return False
+    else:
+        keys = ("personel_id", "tarih", "donem", "islem_turu") if table == "maas_odeme" else ("personel_id", "tarih")
+        if any(current.get(key) != after.get(key) for key in keys):
+            return False
+    # Keep the prior, exact local record in a local-only recovery archive.
+    # The archive and row update commit with the received-batch receipt.
+    db.execute("""CREATE TABLE IF NOT EXISTS hybrid_legacy_recovery (
+        batch_id TEXT NOT NULL, table_name TEXT NOT NULL, record_id INTEGER NOT NULL,
+        previous_json TEXT NOT NULL, primary_json TEXT NOT NULL,
+        PRIMARY KEY(batch_id,table_name,record_id))""")
+    db.execute("INSERT INTO hybrid_legacy_recovery VALUES (?,?,?,?,?)",
+               (batch_id, table, record_id, json.dumps(current,ensure_ascii=False),
+                json.dumps(after,ensure_ascii=False)))
+    edited = [column for column in columns if column != "id"]
+    db.execute(f"UPDATE {table} SET " + ",".join(f'"{column}"=?' for column in edited) + " WHERE id=?",
+               [after[column] for column in edited] + [record_id])
+    return True
+
+
+def _apply_event(db, table, record_id, action, old_values, new_values, *, seed_batch=None):
     if table not in TRACKED_TABLES or type(record_id) is not int or record_id <= 0:
         raise ValueError("Invalid table or record ID")
     columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
@@ -58,6 +122,8 @@ def _apply_event(db, table, record_id, action, old_values, new_values):
     if table in ADDED_TABLES and action == "INSERT" and current == after:
         return
     if current != before:
+        if seed_batch and _reconcile_legacy_row(db, seed_batch, table, record_id, current, after, columns):
+            return
         raise ReplicaConflict(f"Local record differs: {table}/{record_id}")
 
     if action == "INSERT" and table in ("personel_puantaj", "puantaj_onay"):

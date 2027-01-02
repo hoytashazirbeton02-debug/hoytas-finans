@@ -61,6 +61,23 @@ def start_background_sync(app, connect, data_directory):
     restore_pending = session and client is not None and not primary
     publish_retry_at = 0
 
+    def legacy_baseline(sequence):
+        if primary or client is None or not session:
+            return None
+        device_file = Path(data_directory) / "ortak-cihaz.txt"
+        if not device_file.is_file():
+            return None
+        try:
+            baseline = client.enroll(session, device_file.read_text(encoding="ascii"))
+            with connect() as db:
+                slot = replica_slot(db)
+            if baseline["slot"] != slot or type(baseline["cursor"]) is not int or baseline["cursor"] < sequence:
+                return None
+            return baseline.get("history")
+        except Exception as error:
+            app._log_update_error(error)
+            return None
+
     def run():
         nonlocal publish_pending, publish_retry_at, restore_pending
         restored = False
@@ -73,7 +90,7 @@ def start_background_sync(app, connect, data_directory):
             except Exception as error:
                 app._log_update_error(error)
         try:
-            result = exchange_once(connect, relay, limit=5)
+            result = exchange_once(connect, relay, limit=5, legacy_baseline=legacy_baseline)
             if publish_pending and result == (0, 0) and monotonic() >= publish_retry_at:
                 from hybrid_enrollment import read_baseline
 

@@ -98,5 +98,80 @@ class PersonnelSyncTest(unittest.TestCase):
             with h.connect(b) as db:
                 self.assertEqual(db.execute("SELECT maas FROM personel").fetchone(),(40000,))
 
+
+class LegacySeedRepairTest(unittest.TestCase):
+    def test_verified_primary_snapshot_repairs_stale_staff_and_sync_continues(self):
+        import json
+        with TemporaryDirectory() as folder, patch.dict(os.environ,{"HOYTAS_HYBRID_CAPTURE":"0"}):
+            a,b=(Path(folder)/name for name in ("a.db","b.db"))
+            for slot,path,amount in [(1,a,30000),(3,b,40000)]:
+                with h.connect(path) as db:
+                    db.execute("INSERT INTO personel(id,ad,maas) VALUES(1,'Örnek',?)",(amount,))
+                    if slot==1:
+                        db.execute("""INSERT INTO personel_puantaj VALUES
+                           (1,1,'2027-01-02','Çalıştı','08:00','18:00',0,600,690,90,90)""")
+                    configure_identity(db,slot)
+            os.environ["HOYTAS_HYBRID_CAPTURE"]="1"
+            relay=Relay()
+            exchange_once(lambda:h.connect(a),relay)
+            history={}
+            for _,_,events in relay.batches:
+                for _,table,_,_,_,new in events:
+                    history.setdefault(table,[]).append(json.loads(new))
+            with self.assertRaises(ReplicaConflict):
+                exchange_once(lambda:h.connect(b),relay)
+            exchange_once(lambda:h.connect(b),relay,legacy_baseline=lambda seq:history)
+            with h.connect(b) as db:
+                self.assertEqual(db.execute("SELECT maas FROM personel").fetchone(),(30000,))
+                self.assertEqual(db.execute("SELECT mesai_dakika FROM personel_puantaj").fetchone(),(90,))
+                old=db.execute("SELECT previous_json FROM hybrid_legacy_recovery").fetchone()[0]
+                self.assertEqual(json.loads(old)["maas"],40000)
+                self.assertEqual(pending_batches(db),[])
+
+    def test_wrong_identity_or_unverified_primary_stays_blocked(self):
+        import json
+        for name,verified in (("Başka kişi",True),("Örnek",False)):
+            with TemporaryDirectory() as folder, patch.dict(os.environ,{"HOYTAS_HYBRID_CAPTURE":"0"}):
+                a,b=(Path(folder)/n for n in ("a.db","b.db"))
+                for slot,path,amount,person in [(1,a,30000,"Örnek"),(3,b,40000,name)]:
+                    with h.connect(path) as db:
+                        db.execute("INSERT INTO personel(id,ad,maas) VALUES(1,?,?)",(person,amount))
+                        configure_identity(db,slot)
+                os.environ["HOYTAS_HYBRID_CAPTURE"]="1"
+                relay=Relay()
+                exchange_once(lambda:h.connect(a),relay)
+                history={"personel":[json.loads(relay.batches[0][2][0][-1])]}
+                if not verified:
+                    history["personel"][0]["maas"]=123
+                with self.assertRaises(ReplicaConflict):
+                    exchange_once(lambda:h.connect(b),relay,legacy_baseline=lambda seq:history)
+                with h.connect(b) as db:
+                    self.assertEqual(db.execute("SELECT ad,maas FROM personel").fetchone(),(name,40000))
+                    self.assertEqual(db.execute("SELECT sequence FROM hybrid_exchange_cursor").fetchone(),(0,))
+
+    def test_pending_local_edit_is_never_replaced(self):
+        import json
+        with TemporaryDirectory() as folder, patch.dict(os.environ,{"HOYTAS_HYBRID_CAPTURE":"0"}):
+            a,b=(Path(folder)/n for n in ("a.db","b.db"))
+            for slot,path in ((1,a),(3,b)):
+                with h.connect(path) as db:
+                    db.execute("INSERT INTO personel(id,ad,maas) VALUES(1,'Örnek',30000)")
+                    configure_identity(db,slot)
+            os.environ["HOYTAS_HYBRID_CAPTURE"]="1"
+            with h.connect(b) as db:
+                db.execute("UPDATE personel SET maas=50000 WHERE id=1")
+            relay=Relay()
+            exchange_once(lambda:h.connect(a),relay)
+            history={"personel":[json.loads(relay.batches[0][2][0][-1])]}
+            # Existing replay proof may acknowledge an exact pending overlay;
+            # regardless, the pending edit must never be overwritten.
+            try:
+                exchange_once(lambda:h.connect(b),relay,legacy_baseline=lambda seq:history)
+            except ReplicaConflict:
+                pass
+            with h.connect(b) as db:
+                self.assertEqual(db.execute("SELECT maas FROM personel").fetchone(),(50000,))
+                self.assertEqual(len(pending_batches(db)),1)
+
 if __name__=="__main__":
     unittest.main()

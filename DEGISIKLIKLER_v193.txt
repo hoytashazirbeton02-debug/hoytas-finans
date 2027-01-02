@@ -1,0 +1,2 @@
+v193 – Personel ilk eşitleme çakışması düzeltmesi
+Ana bilgisayarın yönetici tarafından yayımlanan başlangıç kayıtları doğrulanır. Kimliği aynı ve bekleyen yerel değişikliği olmayan eski personel, maaş ve puantaj satırları önce yerel kurtarma arşivine alınarak uzlaştırılır. Farklı kimlik ve güncel yerel değişiklik korunur. Cari ve beton hareketleri değiştirilmez.
